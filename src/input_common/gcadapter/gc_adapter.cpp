@@ -3,6 +3,7 @@
 // Refer to the license.txt file included.
 
 #include <chrono>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -28,15 +29,19 @@
 namespace GCAdapter {
 
 Adapter::Adapter() {
-    if (usb_adapter_handle != nullptr) {
+    // The output pointer is valid only after successful libusb initialization.
+    libusb_context* context{};
+    const int init_res = libusb_init_context(&context, nullptr, 0);
+    if (init_res != LIBUSB_SUCCESS) {
+        LOG_ERROR(Input, "libusb could not be initialized. failed with error = {}", init_res);
         return;
     }
-    const int init_res = libusb_init_context(&libusb_ctx, nullptr, 0);
-    if (init_res == LIBUSB_SUCCESS) {
-        adapter_scan_thread = std::thread(&Adapter::AdapterScanThread, this);
-    } else {
-        LOG_ERROR(Input, "libusb could not be initialized. failed with error = {}", init_res);
-    }
+
+    // Keep ownership local until the scan thread starts so its constructor can fail safely.
+    std::unique_ptr<libusb_context, decltype(&libusb_exit)> initialized_context{context, libusb_exit};
+    libusb_ctx = initialized_context.get();
+    adapter_scan_thread = std::thread(&Adapter::AdapterScanThread, this);
+    initialized_context.release();
 }
 
 Adapter::~Adapter() {
