@@ -3,6 +3,8 @@
 // Refer to the LICENSE.txt file included.
 
 #include <chrono>
+#include <cstdlib>
+#include <string_view>
 #include <thread>
 #include <QApplication>
 #ifdef __linux__
@@ -20,6 +22,9 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QWindow>
+#ifdef ENABLE_XCB_SECONDARY_SYNC
+#include <xcb/xcb.h>
+#endif
 #include "citra_qt/bootmanager.h"
 #include "citra_qt/citra_qt.h"
 #include "citra_qt/util/util.h"
@@ -459,6 +464,80 @@ public:
     QPaintEngine* paintEngine() const override {
         return nullptr;
     }
+
+#ifdef ENABLE_XCB_SECONDARY_SYNC
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const bool first_expose = watched == windowHandle() && event->type() == QEvent::Expose &&
+                                  windowHandle()->isExposed();
+        const bool parent_resized = watched == parentWidget() && event->type() == QEvent::Resize;
+        if (first_expose) {
+            watched->removeEventFilter(this);
+        }
+        if ((first_expose || parent_resized) && isVisible() && !geometry_sync_pending) {
+            geometry_sync_pending = true;
+            // Let Qt finish processing the layout, including sizes set by the window manager.
+            QMetaObject::invokeMethod(
+                this,
+                [this, first_expose] {
+                    geometry_sync_pending = false;
+                    if (!isVisible() || !windowHandle()->isExposed() ||
+                        parentWidget()->layout()->indexOf(this) < 0) {
+                        return;
+                    }
+                    SyncNativeGeometry(first_expose);
+                },
+                Qt::QueuedConnection);
+        }
+        return RenderWidget::eventFilter(watched, event);
+    }
+
+private:
+    void SyncNativeGeometry(bool first_expose) {
+        const QRect target = parentWidget()->contentsRect();
+        if (target.isEmpty()) {
+            return;
+        }
+        setGeometry(target);
+        auto* connection = static_cast<xcb_connection_t*>(
+            QGuiApplication::platformNativeInterface()->nativeResourceForIntegration("connection"));
+        if (!connection) {
+            return;
+        }
+        const auto xid = static_cast<xcb_window_t>(windowHandle()->winId());
+        const auto cookie = xcb_get_geometry(connection, xid);
+        const std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> native{
+            xcb_get_geometry_reply(connection, cookie, nullptr), &std::free};
+        if (!native) {
+            return;
+        }
+        const qreal scale = windowHandle()->devicePixelRatio();
+        const int x = qRound(target.x() * scale);
+        const int y = qRound(target.y() * scale);
+        const int width = qRound(target.width() * scale);
+        const int height = qRound(target.height() * scale);
+        LOG_INFO(Frontend, "XCB secondary sync: event={} xid={:#x} child={}x{} target={}x{}",
+                 first_expose ? "expose" : "resize", xid, native->width, native->height, width,
+                 height);
+        if (native->x == x && native->y == y && native->width == width && native->height == height) {
+            return;
+        }
+        // Qt's cached QWindow geometry can already match after a deferred configure request.
+        const u32 values[] = {static_cast<u32>(x), static_cast<u32>(y), static_cast<u32>(width),
+                              static_cast<u32>(height)};
+        constexpr u16 mask =
+            XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH |
+            XCB_CONFIG_WINDOW_HEIGHT;
+        const auto configure = xcb_configure_window_checked(connection, xid, mask, values);
+        const std::unique_ptr<xcb_generic_error_t, decltype(&std::free)> error{
+            xcb_request_check(connection, configure), &std::free};
+        if (error) {
+            LOG_WARNING(Frontend, "XCB secondary configure for {:#x} failed: {}", xid,
+                        error->error_code);
+        }
+    }
+
+    bool geometry_sync_pending = false;
+#endif
 };
 #endif
 
@@ -939,6 +1018,15 @@ void GRenderWindow::InitializeVulkan() {
     auto child = new VulkanRenderWidget(this);
     child_widget = child;
     child_widget->windowHandle()->create();
+#ifdef ENABLE_XCB_SECONDARY_SYNC
+    if (is_secondary && GetWindowSystemType() == Frontend::WindowSystemType::X11) {
+        const char* sync = std::getenv("AZAHAR_XCB_SECONDARY_SYNC");
+        if (sync && std::string_view{sync} == "1") {
+            child->windowHandle()->installEventFilter(child);
+            installEventFilter(child);
+        }
+    }
+#endif
     main_context = std::make_unique<DummyContext>();
 }
 #endif
