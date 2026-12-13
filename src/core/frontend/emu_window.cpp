@@ -200,16 +200,14 @@ void EmuWindow::UpdateCurrentFramebufferLayout(u32 width, u32 height, bool is_po
     const Settings::LayoutOption layout_option = Settings::values.layout_option.GetValue();
     const Settings::StereoRenderOption stereo_option = get3DMode();
     bool render_full_stereo = (stereo_option == Settings::StereoRenderOption::SideBySideFull);
-    bool is_bottom = is_secondary;
-    if (Settings::values.swap_screen.GetValue())
-        is_bottom = !is_bottom;
 
     const Settings::PortraitLayoutOption portrait_layout_option =
         Settings::values.portrait_layout_option.GetValue();
     const auto min_size = is_portrait_mode
                               ? Layout::GetMinimumSizeFromPortraitLayout()
                               : Layout::GetMinimumSizeFromLayout(
-                                    layout_option, Settings::values.upright_screen.GetValue());
+                                    layout_option, Settings::values.upright_screen.GetValue(),
+                                    is_secondary);
 
     width = std::max(width, min_size.first);
     height = std::max(height, min_size.second);

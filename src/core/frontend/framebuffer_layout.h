@@ -194,7 +194,7 @@ FramebufferLayout FrameLayoutFromResolutionScale(u32 res_scale, bool is_secondar
 FramebufferLayout GetCardboardSettings(const FramebufferLayout& layout);
 
 std::pair<unsigned, unsigned> GetMinimumSizeFromLayout(Settings::LayoutOption layout,
-                                                       bool upright_screen);
+                                                       bool upright_screen, bool is_secondary);
 
 std::pair<unsigned, unsigned> GetMinimumSizeFromPortraitLayout();
 

@@ -374,11 +374,12 @@ FramebufferLayout HybridScreenLayout(u32 width, u32 height, bool swapped, bool u
     }
 }
 
+static bool ShowsBottomScreen(bool is_secondary) {
+    return is_secondary != Settings::values.swap_screen.GetValue();
+}
+
 FramebufferLayout SeparateWindowsLayout(u32 width, u32 height, bool is_secondary, bool upright) {
-    // When is_secondary is true, we disable the top screen, and enable the bottom screen.
-    // The same logic is found in the SingleFrameLayout using the is_swapped bool.
-    is_secondary = Settings::values.swap_screen ? !is_secondary : is_secondary;
-    return SingleFrameLayout(width, height, is_secondary, upright);
+    return SingleFrameLayout(width, height, ShowsBottomScreen(is_secondary), upright);
 }
 
 FramebufferLayout AndroidSecondaryLayout(u32 width, u32 height) {
@@ -750,14 +751,20 @@ std::pair<unsigned, unsigned> GetMinimumSizeFromPortraitLayout() {
 }
 
 std::pair<unsigned, unsigned> GetMinimumSizeFromLayout(Settings::LayoutOption layout,
-                                                       bool upright_screen) {
+                                                       bool upright_screen, bool is_secondary) {
     u32 min_width, min_height;
 
     switch (layout) {
-    case Settings::LayoutOption::SingleScreen:
 #ifndef ANDROID
-    case Settings::LayoutOption::SeparateWindows:
+    case Settings::LayoutOption::SeparateWindows: {
+        // A 320x240 touch surface must not be centered inside a 400x240 framebuffer.
+        const bool bottom = ShowsBottomScreen(is_secondary);
+        min_width = bottom ? Core::kScreenBottomWidth : Core::kScreenTopWidth;
+        min_height = bottom ? Core::kScreenBottomHeight : Core::kScreenTopHeight;
+        break;
+    }
 #endif
+    case Settings::LayoutOption::SingleScreen:
         min_width = Settings::values.swap_screen ? Core::kScreenBottomWidth : Core::kScreenTopWidth;
         min_height = Core::kScreenBottomHeight;
         break;
