@@ -22,8 +22,13 @@ class Scheduler;
 class Swapchain {
 public:
     explicit Swapchain(const Instance& instance, u32 width, u32 height, vk::SurfaceKHR surface,
-                       bool low_refresh_rate);
+                       bool low_refresh_rate, bool secondary_spare = false);
     ~Swapchain();
+
+    // The additional WSI image is not an extra offscreen frame slot.
+    [[nodiscard]] u32 OffscreenFrameCount() const noexcept {
+        return spare_requested && image_count > 4 ? 4u : image_count;
+    }
 
     /// Creates (or recreates) the swapchain with a given size.
     void Create(u32 width, u32 height, vk::SurfaceKHR surface, bool low_refresh_rate);
@@ -183,6 +188,8 @@ private:
     std::vector<vk::Semaphore> present_ready;
     u32 width = 0;
     u32 height = 0;
+    const bool secondary_spare;
+    bool spare_requested{};
     u32 image_count = 0;
     u32 image_index = 0;
     u32 frame_index = 0;

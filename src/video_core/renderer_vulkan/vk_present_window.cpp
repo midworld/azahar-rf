@@ -2,6 +2,8 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <cstdlib>
+#include <string_view>
 #include "common/checked.h"
 #include "common/hitch_tracker.h"
 #include "common/microprofile.h"
@@ -23,6 +25,17 @@ MICROPROFILE_DEFINE(Vulkan_WaitPresent, "Vulkan", "Wait For Present", MP_RGB(128
 namespace Vulkan {
 
 namespace {
+
+bool UseSecondarySpare(Frontend::EmuWindow& window) {
+#if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
+    const auto* flag = std::getenv("AZAHAR_VK_X11_AUX_SPARE");
+    return flag && std::string_view{flag} == "1" && window.isSecondary() &&
+           window.GetWindowInfo().type == Frontend::WindowSystemType::X11 &&
+           Settings::values.async_presentation.GetValue();
+#else
+    return false;
+#endif
+}
 
 bool CanBlitToSwapchain(const vk::PhysicalDevice& physical_device, vk::Format format) {
     const vk::FormatProperties props{physical_device.getFormatProperties(format)};
@@ -106,7 +119,8 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
       low_refresh_rate{low_refresh_rate_},
       surface{CreateSurface(instance.GetInstance(), emu_window)}, next_surface{surface},
       swapchain{instance, emu_window.GetFramebufferLayout().width,
-                emu_window.GetFramebufferLayout().height, surface, low_refresh_rate_},
+                emu_window.GetFramebufferLayout().height, surface, low_refresh_rate_,
+                UseSecondarySpare(emu_window)},
       graphics_queue{instance.GetGraphicsQueue()},
       present_renderpass{CreateRenderpass(vk::AttachmentLoadOp::eClear,
                                           vk::ImageLayout::eTransferSrcOptimal)},
@@ -139,7 +153,7 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
     // Frames are copied into the swapchain, so the pool can be larger than it.
     // With stale frames dropped, two spare frames keep emulation from waiting
     // on the panel unless it runs over twice the panel's refresh rate.
-    const u32 num_images = swapchain.GetImageCount() + (drop_stale_frames ? 2 : 0);
+    const u32 num_images = swapchain.OffscreenFrameCount() + (drop_stale_frames ? 2 : 0);
     const vk::Device device = instance.GetDevice();
 
     const vk::CommandPoolCreateInfo pool_info = {
@@ -156,6 +170,9 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
     };
     const std::vector command_buffers = device.allocateCommandBuffers(alloc_info);
 
+    if (UseSecondarySpare(emu_window)) {
+        LOG_INFO(Render_Vulkan, "AUX_OFFSCREEN allocated={}", num_images);
+    }
     swap_chain.resize(num_images);
     for (u32 i = 0; i < num_images; i++) {
         Frame& frame = swap_chain[i];

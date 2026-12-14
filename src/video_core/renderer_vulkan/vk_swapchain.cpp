@@ -61,8 +61,8 @@ void Swapchain::SetNativeScale(float scale) {
 }
 
 Swapchain::Swapchain(const Instance& instance_, u32 width, u32 height, vk::SurfaceKHR surface_,
-                     bool low_refresh_rate)
-    : instance{instance_}, surface{surface_} {
+                     bool low_refresh_rate, bool secondary_spare_)
+    : instance{instance_}, surface{surface_}, secondary_spare{secondary_spare_} {
     FindPresentFormat();
     SetPresentMode();
     Create(width, height, surface, low_refresh_rate);
@@ -142,6 +142,11 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
 
     SetupImages();
     RefreshSemaphores();
+    if (secondary_spare) {
+        LOG_INFO(Render_Vulkan, "AUX_WSI {}x{} requested={} actual={} pool_limit={}",
+                 extent.width, extent.height, swapchain_info.minImageCount, image_count,
+                 OffscreenFrameCount());
+    }
     LOG_INFO(Render_Vulkan, "Swapchain with {} images, present mode {}, refresh period {} ns",
              image_count, GetPresentModeName(), refresh_period.count());
 }
@@ -365,6 +370,15 @@ void Swapchain::SetSurfaceProperties() {
         image_count = std::min(image_count, capabilities.maxImageCount);
     }
 
+    // An X11 compositor can retain the secondary output while the next
+    // buffer is acquired. Keep both game and offscreen frame limits intact.
+    spare_requested = secondary_spare && present_mode == vk::PresentModeKHR::eImmediate &&
+                      image_count == 4 &&
+                      (!capabilities.maxImageCount || capabilities.maxImageCount >= 5);
+    if (spare_requested) {
+        ++image_count;
+    }
+
     // Where the panel lies turned, the images are made the way it lies and what is drawn
     // into them is turned instead (see GetPreRotation). Otherwise upright if possible.
     transform = vk::SurfaceTransformFlagBitsKHR::eIdentity;
@@ -469,6 +483,10 @@ void Swapchain::SetupImages() {
     vk::Device device = instance.GetDevice();
     images = device.getSwapchainImagesKHR(swapchain);
     image_count = static_cast<u32>(images.size());
+    // A new swapchain can have fewer images, e.g. switching from five to four on X11.
+    // Neither the semaphore slot nor the acquired image belongs to the new chain.
+    frame_index = 0;
+    image_index = 0;
 
     if (instance.HasDebuggingToolAttached()) {
         for (u32 i = 0; i < image_count; ++i) {
