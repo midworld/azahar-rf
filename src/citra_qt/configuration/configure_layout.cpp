@@ -13,10 +13,16 @@
 #include "video_core/renderer_opengl/post_processing_opengl.h"
 #endif
 
-ConfigureLayout::ConfigureLayout(QWidget* parent)
+ConfigureLayout::ConfigureLayout(bool is_powered_on, QWidget* parent)
     : QWidget(parent), ui(std::make_unique<Ui::ConfigureLayout>()) {
     ui->setupUi(this);
 
+    // Companion patches are selected when the game is loaded.
+    ui->toggle_wide_top_screen->setEnabled(!is_powered_on);
+#ifndef ENABLE_VULKAN
+    ui->toggle_wide_top_screen->setEnabled(false);
+    ui->toggle_wide_top_screen->hide();
+#endif
     SetupPerGameUI();
     SetConfiguration();
 
@@ -133,6 +139,7 @@ void ConfigureLayout::SetConfiguration() {
             static_cast<int>(Settings::values.layout_option.GetValue()));
     }
 
+    ui->toggle_wide_top_screen->setChecked(Settings::values.wide_top_screen.GetValue());
     ui->toggle_swap_screen->setChecked(Settings::values.swap_screen.GetValue());
     ui->toggle_upright_screen->setChecked(Settings::values.upright_screen.GetValue());
     ui->screen_gap->setValue(Settings::values.screen_gap.GetValue());
@@ -196,6 +203,10 @@ void ConfigureLayout::ApplyConfiguration() {
     Settings::values.screen_bottom_topbottom_padding = ui->screen_bottom_topbottom_padding->value();
 
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.layout_option, ui->layout_combobox);
+    if (ui->toggle_wide_top_screen->isEnabled()) {
+        ConfigurationShared::ApplyPerGameSetting(&Settings::values.wide_top_screen,
+                                                 ui->toggle_wide_top_screen, wide_top_screen);
+    }
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.swap_screen, ui->toggle_swap_screen,
                                              swap_screen);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.upright_screen,
@@ -216,6 +227,10 @@ void ConfigureLayout::SetupPerGameUI() {
 
     ui->bg_color_group->setVisible(false);
 
+#ifdef ENABLE_VULKAN
+    ConfigurationShared::SetColoredTristate(ui->toggle_wide_top_screen,
+                                            Settings::values.wide_top_screen, wide_top_screen);
+#endif
     ConfigurationShared::SetColoredTristate(ui->toggle_swap_screen, Settings::values.swap_screen,
                                             swap_screen);
     ConfigurationShared::SetColoredTristate(ui->toggle_upright_screen,

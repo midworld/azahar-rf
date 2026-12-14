@@ -131,6 +131,16 @@
             <item>
              <layout class="QVBoxLayout" name="verticalLayout_2">
               <item>
+               <widget class="QCheckBox" name="toggle_wide_top_screen">
+                <property name="toolTip">
+                 <string>Use a 16:9 top screen with compatible built-in patches at startup. The bottom screen keeps its native aspect ratio. Some games may show visual glitches.</string>
+                </property>
+                <property name="text">
+                 <string>16:9 top screen (Vulkan)</string>
+                </property>
+               </widget>
+              </item>
+              <item>
                <widget class="QCheckBox" name="toggle_upright_screen">
                 <property name="text">
                  <string>Rotate screens upright</string>

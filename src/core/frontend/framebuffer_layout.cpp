@@ -20,7 +20,9 @@ bool IsTopScreenWide() {
     if (!Settings::values.wide_top_screen.GetValue()) {
         return false;
     }
-#if defined(ENABLE_OPENGL) || defined(ENABLE_SOFTWARE_RENDERER)
+#ifdef ENABLE_QT
+    return Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::Vulkan;
+#elif defined(ENABLE_OPENGL) || defined(ENABLE_SOFTWARE_RENDERER)
     // With Vulkan only, where the build has another renderer that could be set
     return Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::Vulkan;
 #else

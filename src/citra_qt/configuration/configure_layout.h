@@ -24,7 +24,7 @@ class ConfigureLayout : public QWidget {
     Q_OBJECT
 
 public:
-    explicit ConfigureLayout(QWidget* parent = nullptr);
+    explicit ConfigureLayout(bool is_powered_on, QWidget* parent = nullptr);
     ~ConfigureLayout();
 
     void ApplyConfiguration();
@@ -38,6 +38,7 @@ private:
     void updateTextureFilter(int index);
 
     std::unique_ptr<Ui::ConfigureLayout> ui;
+    ConfigurationShared::CheckState wide_top_screen{};
     ConfigurationShared::CheckState swap_screen;
     ConfigurationShared::CheckState upright_screen;
     QColor bg_color;

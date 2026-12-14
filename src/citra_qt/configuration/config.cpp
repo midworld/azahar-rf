@@ -572,6 +572,9 @@ void QtConfig::ReadLayoutValues() {
     ReadGlobalSetting(Settings::values.anaglyph_shader_name);
     ReadGlobalSetting(Settings::values.shader_preset);
     ReadGlobalSetting(Settings::values.layout_option);
+#ifdef ENABLE_VULKAN
+    ReadGlobalSetting(Settings::values.wide_top_screen);
+#endif
     ReadGlobalSetting(Settings::values.swap_screen);
     ReadGlobalSetting(Settings::values.upright_screen);
     ReadGlobalSetting(Settings::values.large_screen_proportion);
@@ -1176,6 +1179,9 @@ void QtConfig::SaveLayoutValues() {
     WriteGlobalSetting(Settings::values.anaglyph_shader_name);
     WriteGlobalSetting(Settings::values.shader_preset);
     WriteGlobalSetting(Settings::values.layout_option);
+#ifdef ENABLE_VULKAN
+    WriteGlobalSetting(Settings::values.wide_top_screen);
+#endif
     WriteGlobalSetting(Settings::values.swap_screen);
     WriteGlobalSetting(Settings::values.upright_screen);
     WriteGlobalSetting(Settings::values.large_screen_proportion);

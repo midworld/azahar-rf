@@ -21,6 +21,7 @@
 #include "common/settings.h"
 #include "core/file_sys/bundled_mods.h"
 #include "core/file_sys/ncch_container.h"
+#include "core/frontend/framebuffer_layout.h"
 #include "core/loader/boot_code.h"
 
 namespace FileSys::BundledMods {
@@ -511,7 +512,12 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
     const std::string actual_code = CodeHash(code);
     // (With none chosen too: a save state from a boot with one has its values put back)
     Survey(title_id, actual, actual_code);
+#ifdef ENABLE_QT
+    // A saved Vulkan preference must not activate a companion patch on other renderers.
+    const bool wide_active = Layout::IsTopScreenWide();
+#else
     const bool wide_active = Settings::values.wide_top_screen.GetValue();
+#endif
     std::vector<std::string> requested;
     // An internal title jump bypasses Qt's profile loader. Never inherit another game's
     // selection just because both games have a mod with the same directory name.
