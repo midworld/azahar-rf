@@ -812,6 +812,13 @@ void GRenderWindow::TouchEndEvent() {
 
 bool GRenderWindow::event(QEvent* event) {
     switch (event->type()) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    case QEvent::DevicePixelRatioChange: {
+        const bool handled = QWidget::event(event);
+        OnFramebufferSizeChanged();
+        return handled;
+    }
+#endif
     case QEvent::TouchBegin:
         TouchBeginEvent(static_cast<QTouchEvent*>(event));
         return true;
