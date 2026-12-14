@@ -2178,8 +2178,13 @@ void RendererVulkan::ReportGpuTime() {
     const auto window_text = [&](PresentWindow& window, const GpuSpanMeter::Sum& draw,
                                  const GpuSpanMeter::Sum& copy) {
         const vk::Extent2D extent = window.Extent();
-        std::string text = fmt::format("{} frames of {}x{} drawn in {:.2f} ms each", draw.spans,
-                                       extent.width, extent.height, per_span(draw));
+        std::string text;
+        if (instance.GetDriverID() == vk::DriverId::eMesaLlvmpipe) {
+            text = fmt::format("{}x{} (per-draw timing unavailable)", extent.width, extent.height);
+        } else {
+            text = fmt::format("{} frames of {}x{} drawn in {:.2f} ms each", draw.spans,
+                               extent.width, extent.height, per_span(draw));
+        }
         if (copy.spans != 0) {
             text += fmt::format(" and copied in {:.2f} ms", per_span(copy));
         }

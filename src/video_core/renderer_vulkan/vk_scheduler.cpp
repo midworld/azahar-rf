@@ -143,6 +143,11 @@ std::chrono::nanoseconds GpuTimeMeter::Collect(u64 finished_tick) {
 }
 
 GpuSpanMeter::GpuSpanMeter(const Instance& instance_) : instance{instance_} {
+    // Lavapipe can destroy a recycled query on its queue thread while Take polls
+    // availability. The submission-level GpuTimeMeter waits for a completed tick.
+    if (instance.GetDriverID() == vk::DriverId::eMesaLlvmpipe) {
+        return;
+    }
     const vk::PhysicalDevice physical_device = instance.GetPhysicalDevice();
     const auto families = physical_device.getQueueFamilyProperties();
     const u32 family = instance.GetGraphicsQueueFamilyIndex();
@@ -230,6 +235,10 @@ std::array<GpuSpanMeter::Sum, GpuSpanMeter::KINDS> GpuSpanMeter::Take() {
 }
 
 GpuPassMeter::GpuPassMeter(const Instance& instance_) : instance{instance_} {
+    // Like GpuSpanMeter, this polls before submission completion is known.
+    if (instance.GetDriverID() == vk::DriverId::eMesaLlvmpipe) {
+        return;
+    }
     const vk::PhysicalDevice physical_device = instance.GetPhysicalDevice();
     const auto families = physical_device.getQueueFamilyProperties();
     const u32 family = instance.GetGraphicsQueueFamilyIndex();
