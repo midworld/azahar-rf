@@ -153,12 +153,14 @@ void PerfStats::EndSystemFrame() {
     previous_frame_end = frame_end;
 }
 
-void PerfStats::EndGameFrame() {
+void PerfStats::EndGameFrame(bool mark_updated) {
     std::scoped_lock lock{object_mutex};
 
     game_frames += 1;
     total_game_frames += 1;
-    PerfStats::game_frames_updated = true;
+    if (mark_updated) {
+        game_frames_updated = true;
+    }
 }
 
 double PerfStats::GetMeanFrametime() const {

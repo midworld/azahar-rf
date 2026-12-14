@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <span>
 #include <boost/serialization/vector.hpp>
@@ -166,7 +167,8 @@ private:
 
 private:
     const Core::System& system;
-    PlayMode play_mode;
+    // Qt can close a movie while the emulation thread checks whether it can queue GPU work.
+    std::atomic<PlayMode> play_mode{PlayMode::None};
 
     std::string record_movie_file;
     std::string record_movie_author;

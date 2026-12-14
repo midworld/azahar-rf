@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -142,18 +143,48 @@ public:
 MICROPROFILE_DEFINE(GPU_DisplayTransfer, "GPU", "DisplayTransfer", MP_RGB(100, 100, 255));
 MICROPROFILE_DEFINE(GPU_CmdlistProcessing, "GPU", "Cmdlist Processing", MP_RGB(100, 255, 100));
 
-/// Whether the commands a game sends are decoded on a thread of their own while the game goes
-/// on. The way it is done where it has run, Android on arm64; elsewhere not until it has been
-/// tried there. (OpenGL, whose calls work only on the thread that has its context, could not
-/// take it: this build for Android has no OpenGL renderer.)
+// Android uses a dedicated PICA decoder on ARM64. OpenGL calls must stay on
+// the thread that owns the context, so Linux checks the active renderer at boot.
 #if defined(__ANDROID__) && defined(__aarch64__) && defined(ENABLE_OPENGL)
 #error "The Android build of this fork is made without the OpenGL renderer (-DENABLE_OPENGL=OFF)"
 #endif
-static bool WantsDecoderThread() {
+
+enum class LinuxFeed { Default, Scene, Decoder };
+
+static LinuxFeed RequestedFeed() {
+#if defined(__linux__) && defined(ENABLE_QT) && defined(ENABLE_VULKAN) && !defined(__ANDROID__) && \
+    !defined(HAVE_LIBRETRO)
+    static const LinuxFeed mode = [] {
+        const char* feed = std::getenv("AZAHAR_VK_PICA_FEED");
+        if (feed && std::strcmp(feed, "decoder") == 0) {
+            return LinuxFeed::Decoder;
+        }
+        const char* overlap = std::getenv("AZAHAR_VK_PICA_OVERLAP");
+        if (feed && std::strcmp(feed, "scene") == 0 && overlap && std::strcmp(overlap, "1") == 0) {
+            return LinuxFeed::Scene;
+        }
+        return LinuxFeed::Default;
+    }();
+    return mode;
+#else
+    return LinuxFeed::Default;
+#endif
+}
+
+static bool WantsDecoderThread(const RendererBase& renderer, bool debugging) {
 #if defined(__ANDROID__) && defined(__aarch64__)
     return true;
 #else
-    return false;
+    if (RequestedFeed() != LinuxFeed::Decoder) {
+        return false;
+    }
+    if (Settings::GetWorkingGraphicsAPI() != Settings::GraphicsAPI::Vulkan ||
+        !renderer.ComposesApart() || debugging) {
+        LOG_WARNING(HW_GPU, "PICA_FEED decoder requires Vulkan with PICA debugging disabled");
+        return false;
+    }
+    LOG_INFO(HW_GPU, "PICA_FEED decoder on Linux Vulkan");
+    return true;
 #endif
 }
 
@@ -386,7 +417,10 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
     impl->pica.SetWorkRules(work_rules.get());
     CITRA_FRAME_DUMP_GAME_START();
 
-    if (WantsDecoderThread()) {
+    if (impl->renderer->ComposesApart() && RequestedFeed() == LinuxFeed::Scene) {
+        LOG_INFO(HW_GPU, "PICA_FEED scene at synchronous Vulkan list boundaries");
+    }
+    if (WantsDecoderThread(*impl->renderer, impl->debug_context != nullptr)) {
         LOG_INFO(HW_GPU, "Commands are decoded on a thread of their own");
         impl->early_completion =
             (Common::TraceMarkers::Experiments2() & Common::TraceMarkers::LateGpuCompletion) == 0 &&
@@ -630,7 +664,12 @@ Result GPU::Submit(const Service::GSP::Command& command) {
         if (!impl->early_completion || !uses_decoder || ordered_copy) {
             WaitIdle(WaitReason::Command);
         }
-        return Execute(command);
+        const auto result = Execute(command);
+        if (!uses_decoder && command.id == CommandId::SubmitCmdList && result.IsSuccess() &&
+            RequestedFeed() == LinuxFeed::Scene && impl->renderer->ComposesApart()) {
+            impl->rasterizer->SubmitSceneBatch();
+        }
+        return result;
     }
     // Validate queued MemoryFill buffer ranges synchronously so invalid commands still return
     // ResultInvalidGpuBuffer to the caller immediately (plan E4).
@@ -838,9 +877,16 @@ bool GPU::CompletesEarly() const {
 }
 
 bool GPU::UsesDecoder() const {
-    // (Input movies are not played or recorded by this build: nothing asks for commands to be
-    // decoded where the game hands them over, with every interrupt where a recording had it.)
-    return impl->decoder.joinable();
+    if (!impl->decoder.joinable()) {
+        return false;
+    }
+#if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
+    // Qt starts input movies after creating the GPU. Keep their interrupt timing synchronous.
+    const auto mode = impl->system.Movie().GetPlayMode();
+    return mode != Core::Movie::PlayMode::Recording && mode != Core::Movie::PlayMode::Playing;
+#else
+    return true;
+#endif
 }
 
 PAddr GPU::PaceTargetOf(const Service::GSP::Command& command) {
@@ -1538,8 +1584,9 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
                 render_pace.NoteShown(*left);
                 render_pace.SetStride(info.stride);
             }
-            // The game's frame ends here, whenever the decoder gets to it
-            impl->system.perf_stats->EndGameFrame();
+            // Count at hand-off, but let the Linux decoder publish the swap in queue order.
+            // The previous composition may still be clearing its own update flag.
+            impl->system.perf_stats->EndGameFrame(RequestedFeed() != LinuxFeed::Decoder);
             Common::Hitches::NoteGameFrame();
             impl->frame_ordinal = 0;
         }
@@ -1601,6 +1648,9 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
         if (!from_queue) {
             impl->system.perf_stats->EndGameFrame();
             Common::Hitches::NoteGameFrame();
+        } else if (RequestedFeed() == LinuxFeed::Decoder) {
+            // Both windows consume this flag on this thread before the next queued swap.
+            Core::PerfStats::game_frames_updated = true;
         }
         // Steps once per guest frame (top screen buffer swap).
         CITRA_TRACE_SET_COUNTER("azahar.game_frame", impl->system.perf_stats->GetGameFrameCount());
@@ -2097,6 +2147,9 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
         item.queued_at = std::chrono::steady_clock::now();
         item.present_vblank = impl->renderer->GetCurrentFrame();
         item.submit_ticks = static_cast<u64>(impl->timing.GetGlobalTicks());
+        if (RequestedFeed() == LinuxFeed::Decoder) {
+            impl->renderer->CaptureDecoderFrame();
+        }
         ++impl->presents_queued;
         impl->Queue(std::move(item));
         impl->renderer->EndEmulatedFrame();

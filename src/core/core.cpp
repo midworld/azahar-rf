@@ -104,6 +104,13 @@ Core::Timing& Global() {
 System::System() : movie{*this}, cheat_engine{*this} {
     // Process pending work instead of just sleeping while waiting for the next frame
     frame_limiter.SetWaitCallback([this](std::chrono::steady_clock::time_point deadline) {
+#if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
+        // Qt pause and frame advance wait here without entering the debugger. Finish the
+        // queued composition before servicing requests against the paused emulation.
+        if (frame_limiter.IsFrameAdvancing() && gpu && gpu->HasPendingWork()) {
+            gpu->WaitIdle();
+        }
+#endif
 #ifdef CITRA_NCE
         // Where the game's code runs natively and a test asked for it: the runner's thread, which
         // would rest for a run meanwhile, sleeps for about as long as this thread waits
@@ -1135,6 +1142,14 @@ void System::Shutdown(bool is_deserializing) {
 #ifdef ENABLE_SCRIPTING
     // Stop the RPC server before anything its requests may touch is torn down
     rpc_server.reset();
+#endif
+
+#if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
+    // Queued Linux decoder work can still call System::GPU() through guest memory.
+    // Drain it while the GPU and its interrupt handlers are still installed.
+    if (gpu) {
+        gpu->WaitIdle();
+    }
 #endif
 
     // Shutdown emulation session

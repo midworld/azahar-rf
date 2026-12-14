@@ -563,6 +563,16 @@ void Scheduler::SubmitExecution(vk::Semaphore signal_semaphore, vk::Semaphore wa
     CITRA_TRACE_COUNT(Submits);
     CITRA_FRAME_DUMP("vk submit");
 
+    // The tick precedes this submission in the same ordered worker queue.
+    // Do not wait with submit_mutex held or call Scheduler::Wait from the worker.
+    if (pending_frame_tick && pending_frame_tick != worker_gated_tick) {
+        const u64 tick = pending_frame_tick;
+        ASSERT(tick < signal_value);
+        Record([this, tick](vk::CommandBuffer) { master_semaphore->Wait(tick); });
+        // Subsequent submits are ordered behind this one. Keep the producer's
+        // copy until Compose, even if this submission is still queued.
+        worker_gated_tick = tick;
+    }
     Record([signal_semaphore, wait_semaphore, late_signal, late_wait, signal_value,
             this](vk::CommandBuffer cmdbuf) {
         MICROPROFILE_SCOPE(Vulkan_Submit);

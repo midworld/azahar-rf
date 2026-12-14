@@ -8,6 +8,7 @@
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_vulkan/vk_descriptor_update_queue.h"
 #include "video_core/renderer_vulkan/vk_draw_reuse_policy.h"
@@ -69,6 +70,11 @@ public:
         res_cache.SetFrameLiveness(liveness);
     }
     void SubmitPendingWork() override;
+    void SubmitSceneBatch() override;
+    u64 TakeSceneTick() {
+        scene_draws = 0;
+        return std::exchange(scene_tick, 0);
+    }
     bool AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) override;
     bool AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) override;
     bool AccelerateFill(const Pica::MemoryFillConfig& config) override;
@@ -305,6 +311,8 @@ private:
 private:
     const Instance& instance;
     Scheduler& scheduler;
+    u64 scene_tick{};
+    u32 scene_draws{};
     RenderManager& renderpass_cache;
     DescriptorUpdateQueue& update_queue;
     /// The fragment shader for draws whose own is not compiled yet, where that is asked for;

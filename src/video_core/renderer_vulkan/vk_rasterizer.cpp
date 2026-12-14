@@ -1116,6 +1116,7 @@ bool RasterizerVulkan::WantsDepthResets(bool stencil_too) const {
 
 bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::DrawHints& hints) {
     CHECKED_GPU_SIDE("RasterizerVulkan::Draw");
+    ++scene_draws;
     MICROPROFILE_SCOPE(Vulkan_Drawing);
     SyncDrawState();
 
@@ -2149,6 +2150,17 @@ void RasterizerVulkan::FlushAll() {
     res_cache.FlushAll();
 }
 
+// At most one substantial batch per composition. Avoid chopping small lists
+// into many render passes. Never skip or reorder a guest command.
+void RasterizerVulkan::SubmitSceneBatch() {
+    if (scene_tick || scene_draws < 64 || !scheduler.HasUnsentWork() ||
+        Settings::values.dynamic_resolution.GetValue()) {
+        return;
+    }
+    scheduler.Flush();
+    scene_tick = scheduler.CurrentTick() - 1;
+}
+
 void RasterizerVulkan::SubmitPendingWork() {
     // For the GPU to have something to do early, and something more when that is done. While it
     // has both, what is recorded by now is kept, and what comes next for the same target goes on
@@ -2236,6 +2248,8 @@ void RasterizerVulkan::ClearAll(bool flush) {
 
 void RasterizerVulkan::ResetHeuristics() {
     CHECKED_GPU_SIDE("RasterizerVulkan::ResetHeuristics");
+    scene_draws = 0;
+    scene_tick = 0;
     if (depth_first) {
         depth_first->policy.Reset();
     }

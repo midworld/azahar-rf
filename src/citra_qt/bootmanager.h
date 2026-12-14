@@ -44,7 +44,9 @@ public:
      * @note This function is thread-safe
      */
     void ExecStep() {
+        std::unique_lock lock{running_mutex};
         exec_step = true;
+        lock.unlock();
         running_cv.notify_all();
     }
 
@@ -78,8 +80,10 @@ public:
     };
 
 private:
-    bool exec_step = false;
-    bool running = false;
+    void NotifyDebugMode(bool entering);
+    bool debug_update_pending = false;
+    std::atomic<bool> exec_step{false};
+    std::atomic<bool> running{false};
     std::atomic<bool> stop_run{false};
     std::mutex running_mutex;
     std::condition_variable running_cv;
@@ -88,22 +92,8 @@ private:
     Frontend::GraphicsContext& core_context;
 
 signals:
-    /**
-     * Emitted when the CPU has halted execution
-     *
-     * @warning When connecting to this signal from other threads, make sure to specify either
-     * Qt::QueuedConnection (invoke slot within the destination object's message thread) or even
-     * Qt::BlockingQueuedConnection (additionally block source thread until slot returns)
-     */
+    // Emitted on the GUI thread while emulation is suspended.
     void DebugModeEntered();
-
-    /**
-     * Emitted right before the CPU continues execution
-     *
-     * @warning When connecting to this signal from other threads, make sure to specify either
-     * Qt::QueuedConnection (invoke slot within the destination object's message thread) or even
-     * Qt::BlockingQueuedConnection (additionally block source thread until slot returns)
-     */
     void DebugModeLeft();
 
     void ErrorThrown(Core::System::ResultStatus, std::string);

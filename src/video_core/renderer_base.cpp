@@ -93,10 +93,13 @@ void RendererBase::GovernResolution() {
 
     const double limit = Settings::GetFrameLimit() / 100.0;
     ResolutionPolicy::WindowMetrics metrics{};
-    if (!resolution_policy.AccumulateVBlank(
-            std::chrono::steady_clock::now(), *busy, system.frame_limiter.LastIntervalWork(),
-            system.frame_limiter.LastIntervalEmulated(), system.perf_stats->GetGameFrameCount(),
-            limit, metrics)) {
+    const auto work = decoder_frame ? decoder_frame->work : system.frame_limiter.LastIntervalWork();
+    const auto emulated =
+        decoder_frame ? decoder_frame->emulated : system.frame_limiter.LastIntervalEmulated();
+    const u64 frames =
+        decoder_frame ? decoder_frame->game_frames : system.perf_stats->GetGameFrameCount();
+    if (!resolution_policy.AccumulateVBlank(std::chrono::steady_clock::now(), *busy, work, emulated,
+                                           frames, limit, metrics)) {
         return;
     }
 
@@ -216,8 +219,17 @@ void RendererBase::EndEmulatedFrame() {
     EndFrameParts(true, false);
 }
 
+void RendererBase::CaptureDecoderFrame() {
+    // The limiter's last completed interval belongs to the producer. Neither its durations
+    // nor the frame count of later buffer swaps may be sampled by the decoder mid-frame.
+    decoder_frame = DecoderFrame{system.perf_stats->GetGameFrameCount(),
+                                 system.frame_limiter.LastIntervalWork(),
+                                 system.frame_limiter.LastIntervalEmulated()};
+}
+
 void RendererBase::EndGpuFrame() {
     EndFrameParts(false, true);
+    decoder_frame.reset();
 }
 
 void RendererBase::EndFrameParts(bool emulation, bool gpu) {
@@ -240,7 +252,8 @@ void RendererBase::EndFrameParts(bool emulation, bool gpu) {
         // Wait for the GPU to finish and to be at most one game frame behind.
         // Below 60 FPS a guest frame spans several VBlanks, and its GPU work may still run
         // while the next one is emulated.
-        const u64 game_frames = system.perf_stats->GetGameFrameCount();
+        const u64 game_frames =
+            decoder_frame ? decoder_frame->game_frames : system.perf_stats->GetGameFrameCount();
         if (game_frames != limited_game_frames) {
             limited_game_frames = game_frames;
             if (Settings::values.use_limit_frames_ahead_of_gpu.GetValue() ||

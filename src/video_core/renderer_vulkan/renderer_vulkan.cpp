@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include "common/assert.h"
 #include "common/diagnostics.h"
 #include "common/hash.h"
@@ -1932,6 +1933,9 @@ void RendererVulkan::UpdateWideFactor(const Layout::FramebufferLayout& main_layo
 }
 
 void RendererVulkan::Compose() {
+    // Never start another composition until the previous frame gate has drained.
+    scheduler.DrainFrameGate();
+    composing_scene_tick = rasterizer.TakeSceneTick();
     system.perf_stats->StartSwap();
     screenRendered = false;
 #ifndef ANDROID
@@ -2286,8 +2290,22 @@ std::optional<std::chrono::nanoseconds> RendererVulkan::TakeGpuTime(bool wanted)
 
 void RendererVulkan::LimitFramesAheadOfGpu() {
     if (previous_game_frame_tick != 0) {
-        scheduler.Wait(previous_game_frame_tick);
+        // Only a synchronous scene batch produces this tick. Without it, wait for the
+        // entire frame as usual. The remaining work must finish before the next submit
+        // or composition, whichever comes first.
+        if (previous_scene_tick && previous_scene_tick < previous_game_frame_tick &&
+            !Settings::values.dynamic_resolution.GetValue()) {
+            if (!overlap_reported) {
+                LOG_INFO(Render_Vulkan, "PICA_OVERLAP worker submit gate, producer compose gate");
+                overlap_reported = true;
+            }
+            scheduler.Wait(previous_scene_tick);
+            scheduler.GateFrame(previous_game_frame_tick);
+        } else {
+            scheduler.Wait(previous_game_frame_tick);
+        }
     }
+    previous_scene_tick = std::exchange(composing_scene_tick, 0);
     previous_game_frame_tick = scheduler.CurrentTick() - 1;
 }
 

@@ -86,7 +86,8 @@ public:
     void EndSwap();
     void BeginSystemFrame();
     void EndSystemFrame();
-    void EndGameFrame();
+    /// The Linux decoder marks the frame for presentation when it consumes the swap.
+    void EndGameFrame(bool mark_updated = true);
 
     Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
 

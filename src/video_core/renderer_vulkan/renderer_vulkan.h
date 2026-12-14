@@ -274,6 +274,9 @@ private:
     f32 last_wide_factor{1.f};
     bool screenRendered;
     u64 previous_game_frame_tick{};
+    u64 composing_scene_tick{};
+    u64 previous_scene_tick{};
+    bool overlap_reported{};
 };
 
 } // namespace Vulkan

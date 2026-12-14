@@ -83,6 +83,32 @@ static GMainWindow* GetMainWindow() {
     return nullptr;
 }
 
+void EmuThread::NotifyDebugMode(bool entering) {
+    // The GUI must finish inspecting the suspended core before it can resume. A blocking
+    // Qt connection cannot be cancelled when the GUI is already waiting for this thread.
+    std::unique_lock lock{running_mutex};
+    debug_update_pending = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this, entering] {
+            if (stop_run) {
+                return;
+            }
+            if (entering) {
+                emit DebugModeEntered();
+            } else {
+                emit DebugModeLeft();
+            }
+            {
+                std::scoped_lock guard{running_mutex};
+                debug_update_pending = false;
+            }
+            running_cv.notify_all();
+        },
+        Qt::QueuedConnection);
+    running_cv.wait(lock, [this] { return !debug_update_pending || stop_run; });
+}
+
 void EmuThread::run() {
     MicroProfileOnThreadCreate("EmuThread");
 #ifdef __linux__
@@ -212,10 +238,21 @@ void EmuThread::run() {
     // so that the DebugModeLeft signal can be emitted before the
     // next execution step.
     bool was_active = false;
+    // Give the debugger a stable view of GPU state even with threaded decoding.
+    const auto enter_debug_mode = [this] {
+        if (system.IsPoweredOn()) {
+            system.GPU().WaitIdle();
+        }
+        NotifyDebugMode(true);
+    };
     while (!stop_run) {
         if (running) {
-            if (!was_active)
-                emit DebugModeLeft();
+            if (!was_active) {
+                NotifyDebugMode(false);
+                if (stop_run) {
+                    break;
+                }
+            }
 
             const Core::System::ResultStatus result = system.RunLoop();
 #ifdef CITRA_LINUX_NCE
@@ -239,14 +276,18 @@ void EmuThread::run() {
 
             was_active = running || exec_step;
             if (!was_active && !stop_run)
-                emit DebugModeEntered();
+                enter_debug_mode();
         } else if (exec_step) {
-            if (!was_active)
-                emit DebugModeLeft();
+            if (!was_active) {
+                NotifyDebugMode(false);
+                if (stop_run) {
+                    break;
+                }
+            }
 
             exec_step = false;
             [[maybe_unused]] const Core::System::ResultStatus result = system.SingleStep();
-            emit DebugModeEntered();
+            enter_debug_mode();
             yieldCurrentThread();
 
             was_active = false;

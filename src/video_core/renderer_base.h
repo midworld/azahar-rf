@@ -106,6 +106,10 @@ public:
     /// GetCurrentFrame() as it was at the VBlank the image is of.
     virtual void ComposeFrame(u64 vblank) {}
 
+    /// Called by the emulation thread after the previous present completes and before
+    /// the next one is queued. The decoder owns the snapshot until EndGpuFrame returns.
+    void CaptureDecoderFrame();
+
     /// The rest of it: ends the frame for the emulation (speed limit, statistics, input). On
     /// the emulation thread.
     void EndEmulatedFrame();
@@ -204,6 +208,13 @@ protected:
 private:
     /// The resolution scale factor the settings ask for
     Common::ResolutionScale AskedResolutionScaleFactor();
+
+    struct DecoderFrame {
+        u64 game_frames;
+        std::chrono::microseconds work;
+        std::chrono::microseconds emulated;
+    };
+    std::optional<DecoderFrame> decoder_frame;
 
     void EndFrameParts(bool emulation, bool gpu);
 

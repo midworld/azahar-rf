@@ -223,6 +223,18 @@ public:
     /// Waits for the given tick to trigger on the GPU.
     void Wait(u64 tick);
 
+    // Producer only. Keep the old GPU dependency for both the next submission
+    // and the start of the next composition, whichever happens first.
+    void GateFrame(u64 tick) {
+        pending_frame_tick = tick;
+    }
+
+    void DrainFrameGate() {
+        if (const u64 tick = std::exchange(pending_frame_tick, 0)) {
+            Wait(tick);
+        }
+    }
+
 #ifdef CITRA_ENABLE_TRACE_MARKERS
     /// For frame dumps with GPU times: sends what was recorded so far to the GPU, waits until
     /// it is done and notes how long that took in the dump.
@@ -431,6 +443,8 @@ private:
     /// recorded now goes there
     std::vector<std::unique_ptr<CommandChunk>> held;
     bool holding{};
+    u64 pending_frame_tick{};
+    u64 worker_gated_tick{};
     std::unique_ptr<MasterSemaphore> master_semaphore;
     CommandPool command_pool;
     GpuTimeMeter gpu_time;
