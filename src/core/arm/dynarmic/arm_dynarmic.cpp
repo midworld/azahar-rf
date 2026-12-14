@@ -18,6 +18,7 @@
 #include <fmt/format.h>
 #include "common/assert.h"
 #include "common/diagnostics.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/logging/log.h"
 #include "common/microprofile.h"
 #include "common/trace_markers.h"
@@ -863,6 +864,8 @@ std::unique_ptr<Dynarmic::A32::Jit> ARM_Dynarmic::MakeJit() {
     config.processor_id = GetID();
     config.global_monitor = &exclusive_monitor.monitor;
 
+    // The first JIT can create Dynarmic background threads on this thread.
+    const Common::ScopedDefaultCpuAffinity cpu_affinity;
     return std::make_unique<Dynarmic::A32::Jit>(config);
 }
 

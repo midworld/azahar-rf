@@ -14,6 +14,7 @@
 #include <boost/container/small_vector.hpp>
 #include <boost/serialization/export.hpp>
 #include "common/common_types.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/serialization/boost_small_vector.hpp"
 #include "common/settings.h"
 #include "common/swap.h"
@@ -309,6 +310,7 @@ public:
                   bool really_async = true) {
 
         if (!Settings::values.deterministic_async_operations && really_async) {
+            const Common::ScopedDefaultCpuAffinity cpu_affinity;
             kernel.ReportAsyncState(true);
             this->SleepClientThread(
                 "RunAsync", std::chrono::nanoseconds(-1),

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "common/archives.h"
 #include "common/bit_set.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -187,6 +188,7 @@ void Module::StartReceiving(int port_id) {
 
     // launches a capture task asynchronously
     CameraConfig& camera = cameras[port.camera_id];
+    const Common::ScopedDefaultCpuAffinity cpu_affinity;
     port.capture_result = std::async(std::launch::async, [&camera, &port, this] {
         if (is_camera_reload_pending.exchange(false)) {
             // reinitialize the camera according to new settings

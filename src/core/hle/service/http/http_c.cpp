@@ -16,6 +16,7 @@
 #include "common/archives.h"
 #include "common/assert.h"
 #include "common/file_util.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
 #include "common/web_util.h"
@@ -690,6 +691,7 @@ void HTTP_C::BeginRequest(Kernel::HLERequestContext& ctx) {
             http_context.post_pending_request = true;
         } else {
             http_context.current_copied_data = 0;
+            const Common::ScopedDefaultCpuAffinity cpu_affinity;
             http_context.request_future =
                 std::async(std::launch::async, &Context::MakeRequest, std::ref(http_context));
         }
@@ -732,6 +734,7 @@ void HTTP_C::BeginRequestAsync(Kernel::HLERequestContext& ctx) {
             http_context.post_pending_request = true;
         } else {
             http_context.current_copied_data = 0;
+            const Common::ScopedDefaultCpuAffinity cpu_affinity;
             http_context.request_future =
                 std::async(std::launch::async, &Context::MakeRequest, std::ref(http_context));
         }
@@ -1551,6 +1554,7 @@ void HTTP_C::NotifyFinishSendPostData(Kernel::HLERequestContext& ctx) {
     http_context.finish_post_data.Set();
 
     http_context.current_copied_data = 0;
+    const Common::ScopedDefaultCpuAffinity cpu_affinity;
     http_context.request_future =
         std::async(std::launch::async, &Context::MakeRequest, std::ref(http_context));
 

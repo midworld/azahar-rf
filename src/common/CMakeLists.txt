@@ -133,6 +133,13 @@ if (UNIX AND NOT APPLE)
   target_link_libraries(citra_common PRIVATE gamemode)
 endif()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+  target_sources(citra_common PRIVATE
+    linux/performance_core_affinity.cpp
+    linux/performance_core_affinity.h
+  )
+endif()
+
 if (APPLE AND NOT ENABLE_LIBRETRO)
   target_sources(citra_common PUBLIC
     apple_authorization.h

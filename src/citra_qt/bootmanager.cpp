@@ -9,9 +9,12 @@
 #include <QApplication>
 #ifdef __linux__
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
+#include <string_view>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/syscall.h>
@@ -29,6 +32,7 @@
 #include "citra_qt/citra_qt.h"
 #include "citra_qt/util/util.h"
 #include "common/color.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/microprofile.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
@@ -82,9 +86,16 @@ static GMainWindow* GetMainWindow() {
 void EmuThread::run() {
     MicroProfileOnThreadCreate("EmuThread");
 #ifdef __linux__
+#ifdef CITRA_LINUX_NCE
+    const char* performance_cores = std::getenv("AZAHAR_EMU_PERFORMANCE_CORES");
+    const bool use_performance_cores = system.HasNativeExecutionSession() && performance_cores &&
+                                       std::string_view{performance_cores} == "1";
+#else
+    constexpr bool use_performance_cores = false;
+#endif
     // On heterogeneous (big.LITTLE) Linux systems, keep the latency-critical EmuThread
     // off low-capacity efficiency cores to avoid multi-millisecond frame-time spikes.
-    {
+    if (!use_performance_cores) {
         std::vector<std::pair<int, int>> cpu_caps;
         int min_cap = std::numeric_limits<int>::max();
         int max_cap = 0;
@@ -122,7 +133,9 @@ void EmuThread::run() {
                          max_cap / 2, max_cap);
             }
         }
+    }
 #ifdef SYS_sched_setattr
+    {
         struct SchedAttr {
             u32 size;
             u32 sched_policy;
@@ -144,8 +157,8 @@ void EmuThread::run() {
             attr.sched_util_min = 512;
             syscall(SYS_sched_setattr, 0, &attr, 0);
         }
-#endif
     }
+#endif
 #endif
     const auto scope = core_context.Acquire();
 
@@ -187,6 +200,14 @@ void EmuThread::run() {
 
     system.RegisterCoreLoopThreadId();
 
+#ifdef CITRA_LINUX_NCE
+    // Apply the policy after startup and renderer worker creation.
+    std::optional<Common::PerformanceCoreAffinity> affinity;
+    if (use_performance_cores) {
+        affinity.emplace();
+    }
+#endif
+
     // Holds whether the cpu was running during the last iteration,
     // so that the DebugModeLeft signal can be emitted before the
     // next execution step.
@@ -197,6 +218,12 @@ void EmuThread::run() {
                 emit DebugModeLeft();
 
             const Core::System::ResultStatus result = system.RunLoop();
+#ifdef CITRA_LINUX_NCE
+            // A state load or reset may fall back to JIT if the NCE runner cannot start.
+            if (affinity && !system.HasNativeExecutionSession()) {
+                affinity.reset();
+            }
+#endif
             if (result == Core::System::ResultStatus::ShutdownRequested) {
                 // Notify frontend we shutdown
                 if (!stop_run) {
@@ -229,6 +256,9 @@ void EmuThread::run() {
         }
     }
 
+#ifdef CITRA_LINUX_NCE
+    affinity.reset();
+#endif
     // Shutdown the core emulation
     system.Shutdown();
 

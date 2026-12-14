@@ -14,6 +14,7 @@
 #include <vector>
 #include <queue>
 
+#include "common/linux/performance_core_affinity.h"
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
 #include "common/unique_function.h"
@@ -70,6 +71,7 @@ public:
             wait_condition.notify_all();
         };
         threads.reserve(num_workers);
+        const ScopedDefaultCpuAffinity cpu_affinity;
         for (std::size_t i = 0; i < num_workers; ++i) {
             threads.emplace_back(lambda, i);
         }

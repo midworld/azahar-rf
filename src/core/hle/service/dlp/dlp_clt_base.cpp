@@ -5,6 +5,7 @@
 #include "dlp_clt_base.h"
 
 #include "common/alignment.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/string_util.h"
 #include "common/timer.h"
 #include "core/hle/ipc_helpers.h"
@@ -300,6 +301,7 @@ bool DLP_Clt_Base::OnConnectCallback() {
 
     is_connected = true;
 
+    const Common::ScopedDefaultCpuAffinity cpu_affinity;
     client_connection_worker = std::thread([this] { ClientConnectionManager(); });
 
     return true;

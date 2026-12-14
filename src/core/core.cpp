@@ -16,6 +16,7 @@
 #include "audio_core/lle/lle.h"
 #include "common/arch.h"
 #include "common/hitch_tracker.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/logging/log.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -1214,6 +1215,7 @@ void System::Shutdown(bool is_deserializing) {
 }
 
 void System::Reset() {
+    const Common::ScopedDefaultCpuAffinity cpu_affinity{"reset"};
     // This is NOT a proper reset, but a temporary workaround by shutting down the system and
     // reloading.
     // TODO: Properly implement the reset

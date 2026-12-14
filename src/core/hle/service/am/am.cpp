@@ -16,6 +16,7 @@
 #include "common/file_derived.h"
 #include "common/file_util.h"
 #include "common/hacks/hack_manager.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/logging/log.h"
 #include "common/string_util.h"
 #include "common/tar_file.h"
@@ -1918,6 +1919,7 @@ void Module::ScanForTickets() {
     if (Settings::values.deterministic_async_operations) {
         ScanForTicketsImpl();
     } else {
+        const Common::ScopedDefaultCpuAffinity cpu_affinity;
         scan_tickets_future = std::async([this]() {
             std::scoped_lock lock(am_lists_mutex);
             ScanForTicketsImpl();
@@ -1972,6 +1974,7 @@ void Module::ScanForTitles(Service::FS::MediaType media_type) {
     if (Settings::values.deterministic_async_operations) {
         ScanForTitlesImpl(media_type);
     } else {
+        const Common::ScopedDefaultCpuAffinity cpu_affinity;
         scan_titles_future = std::async([this, media_type]() {
             std::scoped_lock lock(am_lists_mutex);
             ScanForTitlesImpl(media_type);
@@ -2060,6 +2063,7 @@ void Module::ScanForAllTitles() {
         ScanForTitlesImpl(Service::FS::MediaType::SDMC);
         ScanForTitlesImpl(Service::FS::MediaType::GameCard);
     } else {
+        const Common::ScopedDefaultCpuAffinity cpu_affinity;
         scan_all_future = std::async([this]() {
             std::scoped_lock lock(am_lists_mutex);
             ScanForTicketsImpl();

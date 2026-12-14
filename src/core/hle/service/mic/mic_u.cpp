@@ -7,6 +7,7 @@
 #include "audio_core/input.h"
 #include "audio_core/input_details.h"
 #include "common/archives.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -193,6 +194,7 @@ struct MIC_U::Impl {
     }
 
     void StartSampling() {
+        const Common::ScopedDefaultCpuAffinity cpu_affinity{"mic-start"};
         auto sign = encoding == Encoding::PCM8Signed || encoding == Encoding::PCM16Signed
                         ? AudioCore::Signedness::Signed
                         : AudioCore::Signedness::Unsigned;
@@ -244,6 +246,7 @@ struct MIC_U::Impl {
         SampleRate sample_rate = rp.PopEnum<SampleRate>();
         state.sample_rate = sample_rate;
         if (mic) {
+            const Common::ScopedDefaultCpuAffinity cpu_affinity{"mic-rate"};
             mic->AdjustSampleRate(GetSampleRateInHz(sample_rate));
         }
 
@@ -370,6 +373,7 @@ struct MIC_U::Impl {
     }
 
     void CreateMic() {
+        const Common::ScopedDefaultCpuAffinity cpu_affinity{"mic-create"};
         const auto was_sampling = mic && mic->IsSampling();
         if (was_sampling) {
             mic->StopSampling();

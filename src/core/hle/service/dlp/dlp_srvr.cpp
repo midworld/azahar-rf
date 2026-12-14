@@ -4,6 +4,7 @@
 
 #include "common/archives.h"
 #include "common/common_types.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/logging/log.h"
 #include "common/string_util.h"
 #include "core/core.h"
@@ -302,6 +303,7 @@ void DLP_SRVR::StartHosting(Kernel::HLERequestContext& ctx) {
 
     is_hosting = true;
     dlp_srvr_poll_rate_ms = dlp_poll_rate_normal;
+    const Common::ScopedDefaultCpuAffinity cpu_affinity;
     server_connection_worker = std::thread([this] { ServerConnectionManager(); });
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);

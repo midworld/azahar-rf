@@ -11,6 +11,7 @@
 #include <fmt/ranges.h>
 #include "common/archives.h"
 #include "common/file_util.h"
+#include "common/linux/performance_core_affinity.h"
 #include "common/logging/log.h"
 #include "common/scm_rev.h"
 #include "common/swap.h"
@@ -153,6 +154,7 @@ SaveStateInfo GetSaveStateInfo(u64 program_id, u64 movie_id, u32 slot) {
 }
 
 void System::SaveState(u32 slot) const {
+    const Common::ScopedDefaultCpuAffinity cpu_affinity;
     if (app_loader) {
         if (!app_loader->SupportsSaveStates()) {
             throw std::runtime_error("Savestates are not supported by the current application "
@@ -228,6 +230,7 @@ void System::SaveState(u32 slot) const {
 }
 
 void System::LoadState(u32 slot) {
+    const Common::ScopedDefaultCpuAffinity cpu_affinity{"load-state"};
     if (app_loader) {
         if (!app_loader->SupportsSaveStates()) {
             throw std::runtime_error("Savestates are not supported by the current application "
@@ -339,6 +342,7 @@ std::vector<u8> System::SaveStateBuffer() const {
 }
 
 bool System::LoadStateBuffer(std::vector<u8> buffer) {
+    const Common::ScopedDefaultCpuAffinity cpu_affinity{"load-state-buffer"};
     CSTHeader header;
 
     if (buffer.size() < sizeof(header)) {

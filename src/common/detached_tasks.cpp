@@ -5,6 +5,7 @@
 #include <thread>
 #include "common/assert.h"
 #include "common/detached_tasks.h"
+#include "common/linux/performance_core_affinity.h"
 
 namespace Common {
 
@@ -29,6 +30,7 @@ DetachedTasks::~DetachedTasks() {
 void DetachedTasks::AddTask(std::function<void()> task) {
     std::unique_lock lock{instance->mutex};
     ++instance->count;
+    const ScopedDefaultCpuAffinity cpu_affinity;
     std::thread([task{std::move(task)}]() {
         task();
         std::unique_lock lock{instance->mutex};

@@ -266,6 +266,11 @@ public:
         return static_cast<u32>(cpu_cores.size());
     }
 
+    /// Whether the selected backend owns an NCE session. A core may still execute through JIT.
+    [[nodiscard]] bool HasNativeExecutionSession() const {
+        return nce_session != nullptr;
+    }
+
     void InvalidateCacheRange(u32 start_address, std::size_t length) {
         for (const auto& cpu : cpu_cores) {
             cpu->InvalidateCacheRange(start_address, length);
