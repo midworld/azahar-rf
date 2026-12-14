@@ -8,11 +8,13 @@
 #include <istream>
 #include <limits>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/file_util.h"
+#include "common/scope_exit.h"
 #include "common/string_util.h"
 #include "common/zstd_compression.h"
 #include "core/file_sys/disk_archive.h"
@@ -188,6 +190,59 @@ TEST_CASE("SaveDataArchive read, write, and resize error handling", "[core][file
     }
 
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Save slots tolerate read-only SetSize without changing data",
+          "[core][file_sys][slot_resize]") {
+    const auto dir = std::filesystem::temp_directory_path() / "azahar_test_slot_resize";
+    REQUIRE(std::filesystem::create_directory(dir));
+    SCOPE_EXIT({
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    });
+    FileSys::SaveDataArchive archive(dir.string() + "/");
+    FileSys::Mode rw{};
+    rw.read_flag.Assign(1);
+    rw.write_flag.Assign(1);
+
+    std::array<u8, 6020> data{};
+    for (const auto* name : {"/GC_S00.bin", "/GC_S01.bin", "/GC_S02.bin"}) {
+        CAPTURE(name);
+        const FileSys::Path path(name);
+        data.fill(static_cast<u8>(name[6]));
+        REQUIRE(archive.CreateFile(path, data.size(), 0).IsSuccess());
+        {
+            auto file = archive.OpenFile(path, rw, 0);
+            REQUIRE(file.Succeeded());
+            auto written = (*file)->Write(0, data.size(), true, false, data.data());
+            REQUIRE(written.Succeeded());
+            REQUIRE(*written == data.size());
+            REQUIRE((*file)->Close());
+        }
+        {
+            auto file = archive.OpenFile(path, FileSys::Mode::ReadOnly(), 0);
+            REQUIRE(file.Succeeded());
+            CHECK((*file)->SetSize(data.size()));
+            CHECK((*file)->SetSize(0));
+            CHECK((*file)->GetSize() == data.size());
+            CHECK((*file)->Close());
+        }
+        {
+            auto file = archive.OpenFile(path, rw, 0);
+            REQUIRE(file.Succeeded());
+            REQUIRE((*file)->SetSize(data.size()));
+            std::array<u8, 6020> result{};
+            auto n = (*file)->Read(0, result.size(), result.data());
+            REQUIRE(n.Succeeded());
+            REQUIRE(*n == data.size());
+            CHECK(result == data);
+            REQUIRE((*file)->SetSize(16));
+            CHECK((*file)->GetSize() == 16);
+            REQUIRE((*file)->SetSize(data.size()));
+            CHECK((*file)->GetSize() == data.size());
+            CHECK((*file)->Close());
+        }
+    }
 }
 
 #if defined(__APPLE__)
