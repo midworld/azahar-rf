@@ -7,7 +7,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <queue>
+#include <string_view>
 #include "common/polyfill_thread.h"
 #include "video_core/frame_pacer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -59,6 +61,8 @@ struct Frame {
     u64 tick{};
     /// By how many degrees what is drawn into it is turned
     u32 rotation{};
+    /// This swapchain image uses an explicit acquire barrier before the render pass.
+    bool explicit_acquire{};
 
     // Of one that stands for an image of the swapchain not yet at hand
     // (PresentWindow::GetRenderFrame):
@@ -73,7 +77,8 @@ struct Frame {
 class PresentWindow final {
 public:
     explicit PresentWindow(Frontend::EmuWindow& emu_window, const Instance& instance,
-                           Scheduler& scheduler, bool low_refresh_rate);
+                           Scheduler& scheduler, bool low_refresh_rate,
+                           std::optional<vk::Format> direct_main_format = std::nullopt);
     ~PresentWindow();
 
     /// Waits for all queued frames to finish presenting.
@@ -105,6 +110,16 @@ public:
     bool DrawsIntoSwapchain() const noexcept {
         return draws_into_swapchain;
     }
+
+    std::optional<vk::Format> X11DirectFormat() const noexcept {
+        return x11_direct ? std::optional{GetSurfaceFormat()} : std::nullopt;
+    }
+
+    /// Let pending binds finish, cancelling stalled image acquisition on shutdown.
+    void BeginShutdown();
+
+    /// After the final worker submission, drain and join before the renderer idles the device.
+    void FinishShutdown();
 
     /// The time the GPU took to copy frames into images of the swapchain, since this was last
     /// called
@@ -169,6 +184,8 @@ private:
 
     // With frames that are images of the swapchain:
     void DirectPresentThread(std::stop_token token);
+    /// Called after a timed acquire or a surface rebuild fails, without queue_mutex held.
+    bool CancelStalledAcquire();
     /// Hands the frame to the display
     void Show(Frame* frame);
     /// Gets one more image to be drawn into, if one is free or comes free in that time. False if
@@ -186,6 +203,7 @@ private:
     void UpdateImageWait();
     /// Whether something changed that the swapchain was made for
     bool IsOutdated();
+    void LogX11PresentPath() const;
 
     /// Tells the frame pacer and the hitch tracker about the display behind the swapchain.
     void UpdateDisplay();
@@ -210,6 +228,7 @@ private:
     vk::SurfaceKHR surface;
     vk::SurfaceKHR next_surface{};
     Swapchain swapchain;
+    const vk::Format offscreen_format;
     vk::CommandPool command_pool;
     vk::Queue graphics_queue;
     vk::RenderPass present_renderpass;
@@ -243,13 +262,19 @@ private:
     GpuSpanMeter copy_meter;
 
     bool draws_into_swapchain{};
+    bool x11_direct{};
+    std::string_view x11_present_reason;
     /// Images at hand to be drawn into, being drawn into or on their way to the display, at the most:
     /// handing one over takes until the display has taken the one before, and what is to be drawn
     /// next is not to wait for that. The display keeps as many as the swapchain must have.
     static constexpr u32 IMAGES_AHEAD = 3;
-    // Under queue_mutex: whether a frame was asked for yet, whether one is being waited for, images
+    // Under queue_mutex: requested dimensions, whether a frame has been requested or awaited, images
     // acquired and not presented, those of them that are being drawn into, whether one is being
     // presented, and whether there is no surface to get any from
+    vk::Extent2D requested_extent{};
+    /// Stop issuing frames for the old images while the presenter drains or replaces them.
+    bool x11_reconfigure{};
+    bool drain_late_binds{};
     bool wants_images{};
     bool waits_for_image{};
     u32 images_held{};

@@ -976,6 +976,9 @@ bool GRenderWindow::InitRenderTarget() {
 
     // Update the Window System information with the new render target
     window_info = GetWindowSystemInfo(child_widget->windowHandle());
+    if (window_info.type == Frontend::WindowSystemType::X11) {
+        presentation_stop = std::stop_source{};
+    }
 
     child_widget->resize(Core::kScreenTopWidth, Core::kScreenTopHeight + Core::kScreenBottomHeight);
 
@@ -1128,6 +1131,7 @@ void GRenderWindow::OnEmulationStarting(EmuThread* emu_thread) {
 }
 
 void GRenderWindow::OnEmulationStopping() {
+    presentation_stop.request_stop();
 #ifdef ENABLE_OPENGL
     // The renderer is destroyed when the emulation thread ends, so presenting must stop first
     if (auto* gl_widget = dynamic_cast<OpenGLRenderWidget*>(child_widget)) {

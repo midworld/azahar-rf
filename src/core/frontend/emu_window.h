@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "common/common_types.h"
+#include "common/polyfill_thread.h"
 #include "core/3ds.h"
 #include "core/frontend/framebuffer_layout.h"
 
@@ -176,6 +177,11 @@ public:
         u32 drm_mode_refresh = 0;
         u32 drm_mode_height = 0;
     };
+
+    /// A frontend can interrupt image acquisition before joining the emulation thread.
+    std::stop_token GetPresentationStopToken() const {
+        return presentation_stop.get_token();
+    }
 
     /// Polls window events
     virtual void PollEvents() = 0;
@@ -346,6 +352,7 @@ protected:
     bool is_secondary{};
     bool strict_context_required{};
     WindowSystemInfo window_info;
+    std::stop_source presentation_stop{std::nostopstate};
 
 private:
     /**

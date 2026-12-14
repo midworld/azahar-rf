@@ -367,17 +367,42 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
                                                          main_present_window.GetSurfaceFormat());
     LoadShaderPreset();
     if (secondary_window) {
-        secondary_present_window_ptr = std::make_unique<PresentWindow>(
-            *secondary_window, instance, scheduler, IsLowRefreshRate());
+        CreateSecondaryWindow();
     }
+}
+
+void RendererVulkan::CreateSecondaryWindow() {
+#ifdef HAVE_LIBRETRO
+    secondary_present_window_ptr = std::make_unique<PresentWindow>(
+        *secondary_window, instance, scheduler, IsLowRefreshRate());
+#else
+    secondary_present_window_ptr = std::make_unique<PresentWindow>(
+        *secondary_window, instance, scheduler, IsLowRefreshRate(),
+        main_present_window.X11DirectFormat());
+#endif
 }
 
 RendererVulkan::~RendererVulkan() {
     system.frame_limiter.SetPacingScale(1.0);
 
     vk::Device device = instance.GetDevice();
+#if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
+    // Either window can block the shared worker in BindLate. Wake both before submitting
+    // for the last time, while the rasterizer and descriptor callbacks are still alive.
+    main_present_window.BeginShutdown();
+    if (secondary_present_window_ptr) {
+        secondary_present_window_ptr->BeginShutdown();
+    }
+    scheduler.Finish();
+    scheduler.WaitWorker();
+    if (secondary_present_window_ptr) {
+        secondary_present_window_ptr->FinishShutdown();
+    }
+    main_present_window.FinishShutdown();
+#else
     scheduler.Finish();
     main_present_window.WaitPresent();
+#endif
     device.waitIdle();
 
     device.destroyShaderModule(present_vertex_shader);
@@ -536,20 +561,45 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
             // (PresentWindow::GetRenderFrame): nothing is drawn, see drawn_frame
             return;
         }
+#ifndef HAVE_LIBRETRO
+        if (frame->explicit_acquire) {
+            const vk::ImageMemoryBarrier barrier{
+                .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
+                                 vk::AccessFlagBits::eColorAttachmentWrite,
+                .oldLayout = vk::ImageLayout::eUndefined,
+                .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = frame->image,
+                .subresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                                   vk::PipelineStageFlagBits::eColorAttachmentOutput, {}, {}, {},
+                                   barrier);
+        }
+#endif
+        // If X11 invalidated an unbound frame, draw into the new image at full size.
+        // Old partial-clear rectangles are not valid for a different framebuffer.
+#ifdef HAVE_LIBRETRO
+        const auto& target = *frame;
+#else
+        const auto& target = frame->bound ? *frame->bound : *frame;
+#endif
+        const bool resized = target.width != frame->width || target.height != frame->height;
         draw_meter.Begin(cmdbuf);
         // (the frame is as large as the layout, or the layout lying on its side)
         const vk::Viewport viewport = {
             .x = 0.0f,
             .y = 0.0f,
-            .width = static_cast<float>(frame->width),
-            .height = static_cast<float>(frame->height),
+            .width = static_cast<float>(target.width),
+            .height = static_cast<float>(target.height),
             .minDepth = 0.0f,
             .maxDepth = 1.0f,
         };
 
         const vk::Rect2D scissor = {
             .offset = {0, 0},
-            .extent = {frame->width, frame->height},
+            .extent = {target.width, target.height},
         };
 
         cmdbuf.setViewport(0, viewport);
@@ -558,19 +608,19 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
         const vk::ClearValue clear{.color = clear_color};
         const vk::PipelineLayout layout{*present_pipeline_layout};
         const vk::RenderPassBeginInfo renderpass_begin_info = {
-            .renderPass = renderpass,
+            .renderPass = resized ? target.renderpass : renderpass,
             .framebuffer = frame->framebuffer,
             .renderArea =
                 vk::Rect2D{
                     .offset = {0, 0},
-                    .extent = {frame->width, frame->height},
+                    .extent = {target.width, target.height},
                 },
             .clearValueCount = 1,
             .pClearValues = &clear,
         };
 
         cmdbuf.beginRenderPass(renderpass_begin_info, vk::SubpassContents::eInline);
-        if (!parts.empty()) {
+        if (!resized && !parts.empty()) {
             const vk::ClearAttachment attachment = {
                 .aspectMask = vk::ImageAspectFlagBits::eColor,
                 .colorAttachment = 0,
@@ -1977,8 +2027,7 @@ void RendererVulkan::Compose() {
         if (present_image) {
             const auto& secondary_layout = secondary_window->GetFramebufferLayout();
             if (!secondary_present_window_ptr) {
-                secondary_present_window_ptr = std::make_unique<PresentWindow>(
-                    *secondary_window, instance, scheduler, IsLowRefreshRate());
+                CreateSecondaryWindow();
             }
             isSecondaryWindow = true;
             RenderToWindow(*secondary_present_window_ptr, secondary_layout, false);
@@ -1992,8 +2041,7 @@ void RendererVulkan::Compose() {
         if (present_image) {
             const auto& secondary_layout = secondary_window->GetFramebufferLayout();
             if (!secondary_present_window_ptr) {
-                secondary_present_window_ptr = std::make_unique<PresentWindow>(
-                    *secondary_window, instance, scheduler, IsLowRefreshRate());
+                CreateSecondaryWindow();
             }
             isSecondaryWindow = true;
             RenderToWindow(*secondary_present_window_ptr, secondary_layout, false);

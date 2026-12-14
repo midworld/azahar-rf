@@ -161,6 +161,7 @@ private:
     void LimitFramesAheadOfGpu() override;
     bool AlwaysLimitsFramesAheadOfGpu() const override;
     std::optional<std::chrono::nanoseconds> TakeGpuTime(bool wanted) override;
+    void CreateSecondaryWindow();
     void RenderScreenshot();
     void RenderScreenshotWithStagingCopy();
     bool TryRenderScreenshotWithHostMemory();
