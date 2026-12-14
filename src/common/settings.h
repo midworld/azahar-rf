@@ -604,6 +604,7 @@ struct Values {
                                                           Keys::use_limit_frames_ahead_of_gpu};
     SwitchableSetting<bool> use_skip_duplicate_frames{false, Keys::use_skip_duplicate_frames};
     SwitchableSetting<bool> shaders_accurate_mul{true, Keys::shaders_accurate_mul};
+    SwitchableSetting<bool> use_quaternion_gs{true, Keys::use_quaternion_gs};
     SwitchableSetting<bool> use_vsync{true, Keys::use_vsync};
     SwitchableSetting<bool> use_display_refresh_rate_detection{
         true, Keys::use_display_refresh_rate_detection};
@@ -795,6 +796,9 @@ void LogSettings();
 
 // Restore the global state of all applicable settings in the Values struct
 void RestoreGlobalState(bool is_powered_on);
+
+/// Resolve a saved or pending renderer choice against the available backends.
+GraphicsAPI ResolveGraphicsAPI(GraphicsAPI graphics_api);
 
 /// Gets the graphics API that should be used; not necessarily one set in settings
 Settings::GraphicsAPI GetWorkingGraphicsAPI();

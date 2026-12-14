@@ -3,7 +3,9 @@
 // Refer to the LICENSE.txt file included.
 
 #include <chrono>
+#include <cstdlib>
 #include <span>
+#include <string_view>
 #include <boost/container/static_vector.hpp>
 #include <fmt/ranges.h>
 
@@ -20,7 +22,6 @@
 #include <vk_mem_alloc.h>
 
 #ifdef CITRA_ENABLE_TRACE_MARKERS
-#include <cstdlib>
 #include <sys/system_properties.h>
 #endif
 
@@ -169,6 +170,23 @@ Instance::Instance(Frontend::EmuWindow& window, u32 physical_device_index, bool 
     }
 
     CreateDevice();
+#if defined(__ANDROID__)
+    // Keep the existing mobile default for tile-based GPUs.
+    allow_fixed_gs = false;
+#elif defined(__linux__)
+    // Resolve the policy once so the disk cache and live pipelines agree.
+    allow_fixed_gs = Settings::values.use_quaternion_gs.GetValue();
+    if (const char* policy = std::getenv("AZAHAR_VK_QUATERNION_GS")) {
+        if (std::string_view{policy} == "0" || std::string_view{policy} == "1") {
+            allow_fixed_gs = *policy == '1';
+        }
+    }
+    LOG_INFO(Render_Vulkan, "Quaternion alignment: {} (GS allowed={}, device GS={})",
+             IsFragmentShaderBarycentricSupported() ? "barycentric"
+             : UseGeometryShaders()                 ? "fixed GS"
+                                                    : "uncorrected",
+             allow_fixed_gs, static_cast<bool>(features.geometryShader));
+#endif
     CreateFormatTable();
     CollectToolingInfo();
     CreateCustomFormatTable();

@@ -127,6 +127,16 @@
        </widget>
       </item>
       <item>
+       <widget class="QCheckBox" name="use_quaternion_gs">
+        <property name="text">
+         <string>Use geometry shaders for accurate lighting</string>
+        </property>
+        <property name="toolTip">
+         <string>Keep this enabled for correct lighting. Disabling it may improve performance on some mobile GPUs but can cause lighting artifacts. Vulkan uses barycentric interpolation when available.</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QCheckBox" name="spirv_shader_gen">
         <property name="text">
          <string>SPIR-V shader generation</string>

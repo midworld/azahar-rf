@@ -52,6 +52,38 @@
        </widget>
       </item>
       <item>
+       <widget class="QWidget" name="widget_bottom_resolution" native="true">
+        <layout class="QHBoxLayout" name="bottom_resolution_layout">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="bottom_resolution_label">
+           <property name="text">
+            <string>Bottom Screen Resolution (Vulkan)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="bottom_resolution_factor_combobox">
+           <property name="toolTip">
+            <string>Choose a fixed internal resolution for the bottom screen or follow the top screen, including dynamic resolution changes.</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
        <widget class="QWidget" name="widget_antialiasing" native="true">
         <layout class="QHBoxLayout" name="horizontalLayout">
          <property name="leftMargin">
@@ -408,6 +440,7 @@
  </widget>
  <tabstops>
   <tabstop>resolution_factor_combobox</tabstop>
+  <tabstop>bottom_resolution_factor_combobox</tabstop>
   <tabstop>toggle_linear_filter</tabstop>
   <tabstop>shader_combobox</tabstop>
   <tabstop>texture_filter_combobox</tabstop>

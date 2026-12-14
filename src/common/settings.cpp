@@ -238,6 +238,7 @@ void RestoreGlobalState(bool is_powered_on) {
     values.use_hw_shader.SetGlobal(true);
     values.use_disk_shader_cache.SetGlobal(true);
     values.shaders_accurate_mul.SetGlobal(true);
+    values.use_quaternion_gs.SetGlobal(true);
     values.use_vsync.SetGlobal(true);
     values.use_skip_duplicate_frames.SetGlobal(true);
     values.use_limit_frames_ahead_of_gpu.SetGlobal(true);
@@ -284,7 +285,10 @@ void RestoreGlobalState(bool is_powered_on) {
 
 /// Gets the graphics API that should be used; not necessarily one set in settings
 Settings::GraphicsAPI GetWorkingGraphicsAPI() {
-    auto graphics_api = Settings::values.graphics_api.GetValue();
+    return ResolveGraphicsAPI(values.graphics_api.GetValue());
+}
+
+GraphicsAPI ResolveGraphicsAPI(GraphicsAPI graphics_api) {
 #if defined(ANDROID) && !defined(HAVE_LIBRETRO) && defined(ENABLE_OPENGL)
     if (AndroidUtils::IsUsingAngleForOpenGL()) {
         graphics_api = Settings::GraphicsAPI::Vulkan;

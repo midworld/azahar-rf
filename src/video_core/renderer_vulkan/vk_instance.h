@@ -129,14 +129,9 @@ public:
         return !features.logicOp;
     }
 
+    /// Fixed GS for normal quaternion alignment. The cache and live pipelines use the same policy.
     bool UseGeometryShaders() const {
-#ifdef __ANDROID__
-        // Geometry shaders are extremely expensive on tilers to avoid them at all
-        // cost even if it hurts accuracy somewhat. TODO: Make this an option
-        return false;
-#else
-        return features.geometryShader;
-#endif
+        return allow_fixed_gs && features.geometryShader;
     }
 
     /// Returns true if anisotropic filtering is supported
@@ -443,6 +438,7 @@ protected:
     bool pipeline_creation_feedback{};
     bool graphics_pipeline_library{};
     u32 max_shading_rate_log2{};
+    bool allow_fixed_gs{true};
     bool fragment_shader_barycentric{};
     bool shader_stencil_export{};
     bool external_memory_host{};

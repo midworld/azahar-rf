@@ -22,6 +22,20 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
     ui->graphics_api_combo->setEnabled(!is_powered_on);
     ui->physical_device_combo->setEnabled(!is_powered_on);
     ui->toggle_accurate_mul->setEnabled(!is_powered_on);
+#if defined(__linux__) && defined(ENABLE_VULKAN)
+    const auto override_value = qgetenv("AZAHAR_VK_QUATERNION_GS");
+    if (override_value == "0" || override_value == "1") {
+        ui->use_quaternion_gs->setProperty("launcherOverride", override_value == "1");
+        ui->use_quaternion_gs->setEnabled(false);
+        ui->use_quaternion_gs->setToolTip(tr("The launcher sets this option for this session."));
+    } else {
+        ui->use_quaternion_gs->setEnabled(!is_powered_on && !physical_devices.empty() &&
+                                         (!Settings::IsConfiguringGlobal() ||
+                                          Settings::values.use_quaternion_gs.UsingGlobal()));
+    }
+#else
+    ui->use_quaternion_gs->hide();
+#endif
     ui->toggle_async_shaders->setEnabled(!is_powered_on);
     ui->toggle_async_present->setEnabled(!is_powered_on);
     ui->toggle_display_refresh_rate_detection->setEnabled(!is_powered_on);
@@ -67,17 +81,6 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
         }
     }
 #endif
-
-    connect(ui->graphics_api_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this](int index) {
-                const auto graphics_api =
-                    ConfigurationShared::GetComboboxSetting(index, &Settings::values.graphics_api);
-                const bool is_software = graphics_api == Settings::GraphicsAPI::Software;
-
-                ui->hw_renderer_group->setEnabled(!is_software);
-                ui->toggle_disk_shader_cache->setEnabled(!is_software &&
-                                                         ui->toggle_hw_shader->isChecked());
-            });
 
     connect(ui->toggle_hw_shader, &QCheckBox::toggled, this, [this] {
         const bool enabled = ui->toggle_hw_shader->isEnabled();
@@ -142,6 +145,10 @@ void ConfigureGraphics::SetConfiguration() {
 
     ui->toggle_hw_shader->setChecked(Settings::values.use_hw_shader.GetValue());
     ui->toggle_accurate_mul->setChecked(Settings::values.shaders_accurate_mul.GetValue());
+    const auto launcher_gs = ui->use_quaternion_gs->property("launcherOverride");
+    ui->use_quaternion_gs->setChecked(launcher_gs.isValid()
+                                         ? launcher_gs.toBool()
+                                         : Settings::values.use_quaternion_gs.GetValue());
     ui->toggle_disk_shader_cache->setChecked(Settings::values.use_disk_shader_cache.GetValue());
     ui->toggle_vsync->setChecked(Settings::values.use_vsync.GetValue());
     ui->toggle_limit_frames_ahead_of_gpu->setChecked(
@@ -178,6 +185,10 @@ void ConfigureGraphics::ApplyConfiguration() {
                                              use_hw_shader);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.shaders_accurate_mul,
                                              ui->toggle_accurate_mul, shaders_accurate_mul);
+    if (ui->use_quaternion_gs->isEnabled()) {
+        ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_quaternion_gs,
+                                                 ui->use_quaternion_gs, use_quaternion_gs);
+    }
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.texture_sampling,
                                              ui->texture_sampling_combobox);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_disk_shader_cache,
@@ -261,6 +272,8 @@ void ConfigureGraphics::SetupPerGameUI() {
                                             use_hw_shader);
     ConfigurationShared::SetColoredTristate(
         ui->toggle_accurate_mul, Settings::values.shaders_accurate_mul, shaders_accurate_mul);
+    ConfigurationShared::SetColoredTristate(ui->use_quaternion_gs,
+                                            Settings::values.use_quaternion_gs, use_quaternion_gs);
     ConfigurationShared::SetColoredTristate(ui->toggle_disk_shader_cache,
                                             Settings::values.use_disk_shader_cache,
                                             use_disk_shader_cache);
@@ -305,8 +318,17 @@ void ConfigureGraphics::SetPhysicalDeviceComboVisibility(int index) {
         effective_api = static_cast<Settings::GraphicsAPI>(index);
     }
 
+    // Resolve the pending choice, including an inherited API absent from this build.
+    effective_api = Settings::ResolveGraphicsAPI(effective_api);
+    const bool is_software = effective_api == Settings::GraphicsAPI::Software;
+    ui->hw_renderer_group->setEnabled(!is_software);
+    ui->toggle_disk_shader_cache->setEnabled(!is_software && ui->toggle_hw_shader->isChecked());
+
     ui->physical_device_group->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
     ui->spirv_shader_gen->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
+#if defined(__linux__) && defined(ENABLE_VULKAN)
+    ui->use_quaternion_gs->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
+#endif
     ui->disable_spirv_optimizer->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
     ui->opengl_renderer_group->setVisible(effective_api == Settings::GraphicsAPI::OpenGL);
 }

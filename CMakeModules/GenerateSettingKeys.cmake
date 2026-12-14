@@ -47,6 +47,7 @@ foreach(KEY IN ITEMS
     "use_hw_shader"
     "use_disk_shader_cache"
     "shaders_accurate_mul"
+    "use_quaternion_gs"
     "use_vsync"
     "use_limit_frames_ahead_of_gpu"
     "use_skip_duplicate_frames"

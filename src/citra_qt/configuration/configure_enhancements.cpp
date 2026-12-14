@@ -35,6 +35,7 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
     ui->setupUi(this);
     for (int index = 0; index < NUM_RESOLUTION_FACTORS; index++) {
         ui->resolution_factor_combobox->addItem(ResolutionName(index));
+        ui->bottom_resolution_factor_combobox->addItem(ResolutionName(index, true));
     }
 
     SetupPerGameUI();
@@ -43,6 +44,9 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
     const auto graphics_api = Settings::GetWorkingGraphicsAPI();
     const bool hardware_graphics = graphics_api != Settings::GraphicsAPI::Software;
     ui->resolution_factor_combobox->setEnabled(hardware_graphics);
+#ifndef ENABLE_VULKAN
+    ui->widget_bottom_resolution->hide();
+#endif
     ui->antialiasing_combobox->setEnabled(hardware_graphics);
 
     // TODO(wunk): MSAA requires GPU capabilities to be understood at config-time before the backend
@@ -76,13 +80,19 @@ ConfigureEnhancements::~ConfigureEnhancements() = default;
 
 void ConfigureEnhancements::SetConfiguration() {
 
+    const auto set_scale = [](QComboBox* combo, const auto& scale) {
+        const int index = IndexOfResolutionFactor(scale.GetValue());
+        if (Settings::IsConfiguringGlobal()) {
+            combo->setCurrentIndex(index);
+        } else {
+            combo->setCurrentIndex(scale.UsingGlobal() ? ConfigurationShared::USE_GLOBAL_INDEX
+                                                       : index + ConfigurationShared::USE_GLOBAL_OFFSET);
+        }
+    };
+    set_scale(ui->resolution_factor_combobox, Settings::values.resolution_factor);
+    set_scale(ui->bottom_resolution_factor_combobox, Settings::values.bottom_resolution_factor);
+
     if (!Settings::IsConfiguringGlobal()) {
-        const auto& resolution_factor = Settings::values.resolution_factor;
-        ui->resolution_factor_combobox->setCurrentIndex(
-            resolution_factor.UsingGlobal()
-                ? ConfigurationShared::USE_GLOBAL_INDEX
-                : IndexOfResolutionFactor(resolution_factor.GetValue()) +
-                      ConfigurationShared::USE_GLOBAL_OFFSET);
         ConfigurationShared::SetPerGameSetting(ui->antialiasing_combobox,
                                                &Settings::values.antialiasing);
         ConfigurationShared::SetPerGameSetting(ui->texture_filter_combobox,
@@ -90,8 +100,6 @@ void ConfigureEnhancements::SetConfiguration() {
         ConfigurationShared::SetHighlight(ui->widget_texture_filter,
                                           !Settings::values.texture_filter.UsingGlobal());
     } else {
-        ui->resolution_factor_combobox->setCurrentIndex(
-            IndexOfResolutionFactor(Settings::values.resolution_factor.GetValue()));
         ui->antialiasing_combobox->setCurrentIndex(
             static_cast<int>(Settings::values.antialiasing.GetValue()));
         ui->texture_filter_combobox->setCurrentIndex(
@@ -145,15 +153,16 @@ void ConfigureEnhancements::updateShaders(Settings::StereoRenderOption stereo_op
     }
 }
 
-QString ConfigureEnhancements::ResolutionName(int index) const {
+QString ConfigureEnhancements::ResolutionName(int index, bool bottom) const {
     const float factor = ResolutionFactorAt(index);
     if (factor == 0.f) {
-        return tr("Auto (Window Size)");
+        return bottom ? tr("Match Top Screen") : tr("Auto (Window Size)");
     }
     if (factor == 1.f) {
-        return tr("Native (400x240)");
+        return bottom ? tr("Native (320x240)") : tr("Native (400x240)");
     }
-    return tr("%1x Native (%2x%3)").arg(factor).arg(400.f * factor).arg(240.f * factor);
+    const float width = bottom ? 320.f : 400.f;
+    return tr("%1x Native (%2x%3)").arg(factor).arg(width * factor).arg(240.f * factor);
 }
 
 void ConfigureEnhancements::RetranslateUI() {
@@ -162,12 +171,15 @@ void ConfigureEnhancements::RetranslateUI() {
     const int first = combobox->count() - NUM_RESOLUTION_FACTORS;
     for (int index = 0; index < NUM_RESOLUTION_FACTORS; index++) {
         combobox->setItemText(first + index, ResolutionName(index));
+        ui->bottom_resolution_factor_combobox->setItemText(first + index, ResolutionName(index, true));
     }
 }
 
 void ConfigureEnhancements::ApplyConfiguration() {
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.resolution_factor,
                                              ui->resolution_factor_combobox, ResolutionFactorAt);
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.bottom_resolution_factor,
+                                             ui->bottom_resolution_factor_combobox, ResolutionFactorAt);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.antialiasing,
                                              ui->antialiasing_combobox);
     Settings::values.render_3d =
@@ -208,6 +220,7 @@ void ConfigureEnhancements::SetupPerGameUI() {
     // Block the global settings if a game is currently running that overrides them
     if (Settings::IsConfiguringGlobal()) {
         ui->widget_resolution->setEnabled(Settings::values.resolution_factor.UsingGlobal());
+        ui->widget_bottom_resolution->setEnabled(Settings::values.bottom_resolution_factor.UsingGlobal());
         ui->widget_antialiasing->setEnabled(Settings::values.antialiasing.UsingGlobal());
         ui->widget_texture_filter->setEnabled(Settings::values.texture_filter.UsingGlobal());
         ui->toggle_linear_filter->setEnabled(Settings::values.filter_mode.UsingGlobal());
@@ -248,6 +261,9 @@ void ConfigureEnhancements::SetupPerGameUI() {
     ConfigurationShared::SetColoredComboBox(
         ui->resolution_factor_combobox, ui->widget_resolution,
         IndexOfResolutionFactor(Settings::values.resolution_factor.GetValue(true)));
+    ConfigurationShared::SetColoredComboBox(
+        ui->bottom_resolution_factor_combobox, ui->widget_bottom_resolution,
+        IndexOfResolutionFactor(Settings::values.bottom_resolution_factor.GetValue(true)));
 
     ConfigurationShared::SetColoredComboBox(
         ui->antialiasing_combobox, ui->widget_antialiasing,
