@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QString>
 #include <fmt/format.h>
+#include "citra_qt/bundled_mods.h"
 #include "citra_qt/configuration/config.h"
 #include "citra_qt/configuration/configure_audio.h"
 #include "citra_qt/configuration/configure_cheats.h"
@@ -59,6 +60,15 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const QString
     ui->tabWidget->addTab(audio_tab.get(), tr("Audio"));
     ui->tabWidget->addTab(debug_tab.get(), tr("Debug"));
     ui->tabWidget->addTab(cheat_tab.get(), tr("Cheats"));
+    mods_tab = std::make_unique<QtBundledMods::Selector>(title_id, game_config->GetBundledMods(),
+                                                         this);
+    if (mods_tab->HasMods()) {
+        mods_tab->setEnabled(!is_powered_on);
+        ui->tabWidget->addTab(mods_tab.get(), tr("Mods"));
+    } else {
+        // The page still belongs to the dialog and would otherwise show over the properties dialog.
+        mods_tab->hide();
+    }
 
     setFocusPolicy(Qt::ClickFocus);
     setWindowTitle(tr("Properties"));
@@ -119,6 +129,9 @@ void ConfigurePerGame::ApplyConfiguration() {
     system.ApplySettings();
     Settings::LogSettings();
 
+    if (mods_tab->HasMods() && mods_tab->isEnabled()) {
+        game_config->SetBundledMods(mods_tab->Selection());
+    }
     game_config->Save();
 }
 

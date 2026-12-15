@@ -5,12 +5,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <utility>
+#include <charconv>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <string_view>
+#include <tuple>
+#include <utility>
 #include <cryptopp/sha.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -27,7 +30,20 @@ namespace {
 std::mutex mutex;
 std::string root;
 std::string notice;
+std::optional<u64> selection_owner;
 std::atomic<u32> refresh_multiplier{1};
+
+// Called with mutex held. Qt collects selection, revision and conflict warnings until boot ends.
+void StoreNotice(std::string text) {
+#ifdef ENABLE_QT
+    if (!notice.empty()) {
+        notice += '\n';
+        notice += text;
+        return;
+    }
+#endif
+    notice = std::move(text);
+}
 
 /// Where in the extended header the .bss size is (left out of the header's check: the mod
 /// raises it itself)
@@ -70,6 +86,67 @@ std::vector<std::pair<std::string, std::string>> ReadIni(const std::string& text
     return values;
 }
 
+u64 BaseTitleId(u64 program_id) {
+    // Updates use the base title's directory. Begin still verifies the loaded revision.
+    constexpr u64 UPDATE_MASK = 0x0000000e'00000000;
+    return (program_id & 0x000000ff'00000000) == UPDATE_MASK
+               ? program_id & ~UPDATE_MASK
+               : program_id;
+}
+
+bool ParseNumber(std::string_view text, u32& number) {
+    const bool hex = text.starts_with("0x") || text.starts_with("0X");
+    if (hex) {
+        text.remove_prefix(2);
+    }
+    const auto end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars(text.data(), end, number, hex ? 16 : 10);
+    return ec == std::errc{} && ptr == end;
+}
+
+std::optional<Info> ReadInfo(const std::string& id,
+                             const std::vector<std::pair<std::string, std::string>>& entries) {
+    Info info;
+    info.id = info.name = id;
+    bool has_revision = false;
+    for (const auto& [key, value] : entries) {
+        if (key == "name") {
+            info.name = value;
+        } else if (key == "description") {
+            info.description = value;
+        } else if (key == "version") {
+            info.version = value;
+        } else if (key == "credit") {
+            info.credit = value;
+        } else if (key == "fps") {
+            if (!ParseNumber(value, info.fps) || info.fps == 0) {
+                return std::nullopt;
+            }
+        } else if (key == "refresh") {
+            if (!ParseNumber(value, info.refresh) || info.refresh < 1 || info.refresh > 2) {
+                return std::nullopt;
+            }
+        } else if (key == "exheader" || key == "variant" || key == "code_hash" ||
+                   key == "code_variant") {
+            has_revision |= !value.empty();
+        } else if (key == "bss") {
+            u32 size;
+            if (!ParseNumber(value, size)) {
+                return std::nullopt;
+            }
+        } else if (key == "addon" || key == "wide") {
+            if (value != "0" && value != "1") {
+                return std::nullopt;
+            }
+            (key == "addon" ? info.addon : info.wide) = value == "1";
+        }
+    }
+    if (!has_revision) {
+        return std::nullopt;
+    }
+    return info;
+}
+
 std::string Sha256Hex(const u8* data, std::size_t size) {
     std::array<u8, CryptoPP::SHA256::DIGESTSIZE> digest;
     CryptoPP::SHA256().CalculateDigest(digest.data(), data, size);
@@ -79,6 +156,30 @@ std::string Sha256Hex(const u8* data, std::size_t size) {
         hex += fmt::format("{:02x}", b);
     }
     return hex;
+}
+
+// Validate the entire stream before recording any bytes for save states or merging patches.
+bool ValidIps(const std::string& ips) {
+    if (!ips.starts_with("PATCH")) {
+        return false;
+    }
+    std::size_t cursor = 5;
+    while (cursor + 3 <= ips.size()) {
+        if (ips.compare(cursor, 3, "EOF") == 0) {
+            return cursor > 5 && cursor + 3 == ips.size();
+        }
+        if (cursor + 5 > ips.size()) {
+            return false;
+        }
+        const std::size_t length = static_cast<u8>(ips[cursor + 3]) << 8 |
+                                   static_cast<u8>(ips[cursor + 4]);
+        if (length == 0 && (cursor + 8 > ips.size() ||
+                            (ips[cursor + 5] == 0 && ips[cursor + 6] == 0))) {
+            return false;
+        }
+        cursor += length == 0 ? 8 : 5 + length;
+    }
+    return false;
 }
 
 std::string ExheaderHash(const ExHeader_Header& exheader) {
@@ -93,21 +194,6 @@ std::string CodeHash(std::span<const u8> code) {
         return {};
     }
     return Sha256Hex(code.data(), code.size());
-}
-
-/// An IPS patch's records, without "PATCH" before them and "EOF" after (as
-/// Loader::BootCode::IpsStretches reads them)
-std::string IpsRecords(const std::string& ips) {
-    if (ips.size() < 8 || ips.compare(0, 5, "PATCH") != 0) {
-        return {};
-    }
-    std::size_t cursor = 5;
-    while (cursor + 5 <= ips.size() && ips.compare(cursor, 3, "EOF") != 0) {
-        const std::size_t length = static_cast<u8>(ips[cursor + 3]) << 8 |
-                                   static_cast<u8>(ips[cursor + 4]);
-        cursor += length == 0 ? 8 : 5 + length;
-    }
-    return ips.substr(5, std::min(cursor, ips.size()) - 5);
 }
 
 /// Whether two lists of stretches (offset, length) share a byte
@@ -270,8 +356,8 @@ MatchedVariant MatchVariant(const std::vector<std::pair<std::string, std::string
             result.primary_expected = value;
         } else if (key == "code_hash") {
             primary_code_expected = value;
-        } else if (key == "bss") {
-            default_bss = static_cast<u32>(std::stoul(value, nullptr, 0));
+        } else if (key == "bss" && !ParseNumber(value, default_bss)) {
+            return result;
         }
     }
     if (!result.primary_expected.empty() && actual_header == result.primary_expected) {
@@ -292,10 +378,13 @@ MatchedVariant MatchVariant(const std::vector<std::pair<std::string, std::string
             if (hash != actual) {
                 continue;
             }
+            result.bss = default_bss;
+            if ((in >> bss_str) && !ParseNumber(bss_str, result.bss)) {
+                // A malformed override must not fall through to a different code patch.
+                return true;
+            }
             result.matched = true;
             result.ips_file = (ips_name == "-") ? std::string{} : ips_name;
-            result.bss = (in >> bss_str) ? static_cast<u32>(std::stoul(bss_str, nullptr, 0))
-                                         : default_bss;
             return true;
         }
         return false;
@@ -316,6 +405,21 @@ MatchedVariant MatchVariant(const std::vector<std::pair<std::string, std::string
     return result;
 }
 
+bool ReadPatch(const std::string& dir, const MatchedVariant& match, const Info& info,
+               std::string& ips) {
+    if (match.ips_file.empty()) {
+        return true; // An explicit "-" variant needs no code patch.
+    }
+    const auto path = dir + match.ips_file;
+    if (ReadWholeFile(path, ips)) {
+        return ValidIps(ips);
+    }
+    // Some games only need a higher display rate. Their base mod has no code.ips.
+    std::error_code ec;
+    return info.refresh == 2 && match.bss == 0 && match.ips_file == "code.ips" &&
+           !std::filesystem::exists(path, ec) && !ec;
+}
+
 /// The mods made for this version of the game (its extended header's or code's hash), whether
 /// chosen or not: a save state may come from a boot that used any of them
 void Survey(u64 title_id, const std::string& header, const std::string& code_hash) {
@@ -332,19 +436,18 @@ void Survey(u64 title_id, const std::string& header, const std::string& code_has
             continue;
         }
         const auto entries = ReadIni(ini_text);
+        const auto info = ReadInfo(entry.path().filename().string(), entries);
         const auto match = MatchVariant(entries, header, code_hash);
-        if (!match.matched) {
+        std::string ips;
+        if (!info || !match.matched || !ReadPatch(folder, match, *info, ips)) {
             continue;
         }
         Known mod;
-        mod.id = entry.path().filename().string();
-        mod.name = mod.id;
+        mod.id = info->id;
+        mod.name = info->name;
+        mod.wide = info->wide;
         for (const auto& [key, value] : entries) {
-            if (key == "name") {
-                mod.name = value;
-            } else if (key == "wide") {
-                mod.wide = value != "0";
-            } else if (key == "state") {
+            if (key == "state") {
                 if (const auto parsed = ParseValue(value)) {
                     mod.values.push_back(*parsed);
                 } else {
@@ -353,11 +456,7 @@ void Survey(u64 title_id, const std::string& header, const std::string& code_has
                 }
             }
         }
-        if (!match.ips_file.empty()) {
-            std::string ips;
-            ReadWholeFile(folder + match.ips_file, ips);
-            mod.bytes = IpsBytes(ips);
-        }
+        mod.bytes = IpsBytes(ips);
         known.push_back(std::move(mod));
     }
 }
@@ -372,6 +471,34 @@ void SetRoot(std::string new_root) {
     }
 }
 
+void SetSelection(u64 program_id, std::string selection) {
+    std::scoped_lock lock{mutex};
+    selection_owner = BaseTitleId(program_id);
+    Settings::values.fps_mod.SetValue(std::move(selection));
+}
+
+std::vector<Info> List(u64 program_id) {
+    std::scoped_lock lock{mutex};
+    std::vector<Info> mods;
+    if (root.empty()) {
+        return mods;
+    }
+    const std::filesystem::path dir{fmt::format("{}{:016X}", root, BaseTitleId(program_id))};
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator{dir, ec}) {
+        std::string text;
+        if (entry.is_directory(ec) && ReadWholeFile((entry.path() / "mod.ini").string(), text)) {
+            if (auto info = ReadInfo(entry.path().filename().string(), ReadIni(text))) {
+                mods.push_back(std::move(*info));
+            }
+        }
+    }
+    std::ranges::sort(mods, [](const Info& a, const Info& b) {
+        return std::tie(a.addon, a.fps, a.id) < std::tie(b.addon, b.fps, b.id);
+    });
+    return mods;
+}
+
 Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> code) {
     std::scoped_lock lock{mutex};
     refresh_multiplier = 1;
@@ -379,19 +506,17 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
     if (root.empty()) {
         return {};
     }
-    // (Updates are the game's title with 0xE in the high word: their header is another, so the
-    // check below leaves the mod out for them)
-    constexpr u64 UPDATE_MASK = 0x0000000e'00000000;
-    const u64 title_id = (program_id & 0x000000ff'00000000) == UPDATE_MASK
-                             ? program_id & ~UPDATE_MASK
-                             : program_id;
+    const u64 title_id = BaseTitleId(program_id);
     const std::string actual = ExheaderHash(exheader);
     const std::string actual_code = CodeHash(code);
     // (With none chosen too: a save state from a boot with one has its values put back)
     Survey(title_id, actual, actual_code);
     const bool wide_active = Settings::values.wide_top_screen.GetValue();
     std::vector<std::string> requested;
-    std::istringstream ids{Settings::values.fps_mod.GetValue()};
+    // An internal title jump bypasses Qt's profile loader. Never inherit another game's
+    // selection just because both games have a mod with the same directory name.
+    const bool selected_here = !selection_owner || *selection_owner == title_id;
+    std::istringstream ids{selected_here ? Settings::values.fps_mod.GetValue() : std::string{}};
     for (std::string id; std::getline(ids, id, '+');) {
         if (!id.empty() && std::ranges::find(requested, id) == requested.end()) {
             requested.push_back(std::move(id));
@@ -427,20 +552,13 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
             continue;
         }
         const auto entries = ReadIni(ini_text);
-        std::string name = id;
-        u32 mod_refresh = 1;
-        bool mod_wide = false;
-        for (const auto& [key, value] : entries) {
-            if (key == "name") {
-                name = value;
-            } else if (key == "refresh") {
-                mod_refresh =
-                    std::clamp<u32>(static_cast<u32>(std::stoul(value, nullptr, 0)), 1, 2);
-            } else if (key == "wide") {
-                mod_wide = value != "0";
-            }
+        const auto info = ReadInfo(id, entries);
+        if (!info) {
+            left_out.push_back(fmt::format("{} has invalid mod settings.", id));
+            continue;
         }
-        if (mod_wide && !wide_active) {
+        const auto& name = info->name;
+        if (info->wide && !wide_active) {
             LOG_INFO(Loader, "Built-in mod {} ({}) skipped: 16:9 top screen is off", id, name);
             continue;
         }
@@ -457,8 +575,9 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
         }
         const u32 bss = match.bss;
         std::string ips;
-        if (!match.ips_file.empty()) {
-            ReadWholeFile(dir + match.ips_file, ips);
+        if (!ReadPatch(dir, match, *info, ips)) {
+            left_out.push_back(fmt::format("{} has a missing or invalid patch.", name));
+            continue;
         }
         const auto stretches =
             Loader::BootCode::IpsStretches(std::vector<u8>(ips.begin(), ips.end()));
@@ -471,18 +590,20 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
             continue;
         }
         written.insert(written.end(), stretches.begin(), stretches.end());
-        records += IpsRecords(ips);
+        if (!ips.empty()) {
+            records.append(ips, 5, ips.size() - 8); // Strip PATCH and EOF.
+        }
         names.push_back(name);
         for (Known& mod : known) {
             mod.in_use = mod.in_use || mod.id == id;
         }
         use.bss_size = std::max(use.bss_size, bss);
-        refresh = std::max(refresh, mod_refresh);
+        refresh = std::max(refresh, info->refresh);
         LOG_INFO(Loader, "Built-in mod {} ({}) for {:016X}: code patch {} bytes, .bss 0x{:X}", id,
                  name, title_id, ips.size(), bss);
     }
     if (!left_out.empty()) {
-        notice = fmt::format("{}", fmt::join(left_out, " "));
+        StoreNotice(fmt::format("{}", fmt::join(left_out, " ")));
     }
     if (names.empty()) {
         return {};
@@ -518,7 +639,7 @@ std::string TakeNotice() {
 
 void AddNotice(std::string text) {
     std::scoped_lock lock{mutex};
-    notice = std::move(text);
+    StoreNotice(std::move(text));
 }
 
 std::vector<ValueChange> StateValueChanges(const std::vector<u8>& state_code) {

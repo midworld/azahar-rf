@@ -158,8 +158,13 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
 
         // The app's built-in mod chosen for this game, if it fits this game's version: its .bss
         // for the patch's own state, its code patch, its display rate
-        const FileSys::BundledMods::Use mod =
-            FileSys::BundledMods::Begin(program_id, overlay_ncch->exheader_header, code);
+        const auto category = static_cast<Kernel::ResourceLimitCategory>(
+            overlay_ncch->exheader_header.arm11_system_local_caps.resource_limit_category);
+        // Loading an applet must not replace the game's refresh rate or save-state rules.
+        FileSys::BundledMods::Use mod{};
+        if (category == Kernel::ResourceLimitCategory::Application) {
+            mod = FileSys::BundledMods::Begin(program_id, overlay_ncch->exheader_header, code);
+        }
         const u32 bss_size =
             std::max(overlay_ncch->exheader_header.codeset_info.bss_size, mod.bss_size);
 
@@ -242,9 +247,7 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
 
         // What this boot made of the game's code, for save states saved with other code (see
         // Loader::BootCode)
-        const auto category_of_code = static_cast<Kernel::ResourceLimitCategory>(
-            overlay_ncch->exheader_header.arm11_system_local_caps.resource_limit_category);
-        if (category_of_code == Kernel::ResourceLimitCategory::Application) {
+        if (category == Kernel::ResourceLimitCategory::Application) {
             // The game's own data ends where it was linked to end: its data, then its .bss,
             // each as long as the header says, to the end of that page. (Its pages as mapped
             // here, the data's rounded up and then the .bss's, end a page later where both
@@ -294,8 +297,6 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
         process = system.Kernel().CreateProcess(std::move(codeset));
 
         // Attach a resource limit to the process based on the resource limit category
-        const auto category = static_cast<Kernel::ResourceLimitCategory>(
-            overlay_ncch->exheader_header.arm11_system_local_caps.resource_limit_category);
         process->resource_limit = system.Kernel().ResourceLimit().GetForCategory(category);
 
         // Update application max cpu setting. PM module uses the launch flags to determine

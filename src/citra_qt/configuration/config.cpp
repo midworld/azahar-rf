@@ -204,18 +204,18 @@ void QtConfig::ReadGlobalSetting(Settings::SwitchableSetting<Type, ranged>& sett
 
 // Explicit std::string definition: Qt can't implicitly convert a std::string to a QVariant
 template <>
-void QtConfig::WriteBasicSetting(const Settings::Setting<std::string>& setting) {
+void QtConfig::WriteBasicSetting(const Settings::Setting<std::string>& setting,
+                                 const std::string& value) {
     const QString name = QString::fromStdString(setting.GetLabel());
-    const std::string& value = setting.GetValue();
     if (global)
         qt_config->setValue(name + QStringLiteral("/default"), value == setting.GetDefault());
     qt_config->setValue(name, QString::fromStdString(value));
 }
 
 template <typename Type, bool ranged>
-void QtConfig::WriteBasicSetting(const Settings::Setting<std::vector<Type>, ranged>& setting) {
+void QtConfig::WriteBasicSetting(const Settings::Setting<std::vector<Type>, ranged>& setting,
+                                 const std::vector<Type>& value) {
     const QString name = QString::fromStdString(setting.GetLabel());
-    const std::vector<Type>& value = setting.GetValue();
 
     if (global)
         qt_config->setValue(name + QStringLiteral("/default"), value == setting.GetDefault());
@@ -249,9 +249,8 @@ using config_promoted_t = std::conditional_t<
                        T>>;
 
 template <typename Type, bool ranged>
-void QtConfig::WriteBasicSetting(const Settings::Setting<Type, ranged>& setting) {
+void QtConfig::WriteBasicSetting(const Settings::Setting<Type, ranged>& setting, const Type& value) {
     const QString name = QString::fromStdString(setting.GetLabel());
-    const Type value = setting.GetValue();
     if (global)
         qt_config->setValue(name + QStringLiteral("/default"), value == setting.GetDefault());
     if constexpr (std::is_enum_v<Type>) {
@@ -270,7 +269,19 @@ void QtConfig::WriteGlobalSetting(const Settings::SwitchableSetting<Type, ranged
         qt_config->setValue(name + QStringLiteral("/use_global"), setting.UsingGlobal());
     }
     if (global || !setting.UsingGlobal()) {
-        WriteBasicSetting(setting);
+        // Saving the global file during gameplay must not persist the active override.
+        WriteBasicSetting(setting, setting.GetValue(global));
+    }
+}
+
+QString QtConfig::GetBundledMods() const {
+    return global ? QString{}
+                  : ReadSetting(QStringLiteral("Mods/") + Settings::QKeys::fps_mod).toString();
+}
+
+void QtConfig::SetBundledMods(const QString& selection) {
+    if (!global) {
+        WriteSetting(QStringLiteral("Mods/") + Settings::QKeys::fps_mod, selection);
     }
 }
 

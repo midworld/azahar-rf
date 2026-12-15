@@ -17,6 +17,8 @@ add_library(citra_qt STATIC EXCLUDE_FROM_ALL
     applets/swkbd.h
     bootmanager.cpp
     bootmanager.h
+    bundled_mods.cpp
+    bundled_mods.h
     compatibility_list.cpp
     compatibility_list.h
     camera/camera_util.cpp

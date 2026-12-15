@@ -39,6 +39,25 @@ namespace FileSys::BundledMods {
 /// Where the frontend has the mods. Empty: none.
 void SetRoot(std::string root);
 
+/// Display metadata only. Begin checks the actual game's revision and patch conflicts.
+struct Info {
+    std::string id;
+    std::string name;
+    std::string description;
+    std::string version;
+    std::string credit;
+    u32 fps = 60;
+    u32 refresh = 1;
+    bool addon = false;
+    bool wide = false;
+};
+
+/// Available frame rates and add-ons, independent of the running title and its save state.
+std::vector<Info> List(u64 program_id);
+
+/// Bind a per-game frontend selection to its base title, including updates.
+void SetSelection(u64 program_id, std::string selection);
+
 /// What LoadExec of a game does with the chosen mods.
 struct Use {
     /// The .bss the mods need (0: the game's own)

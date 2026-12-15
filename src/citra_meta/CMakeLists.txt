@@ -75,6 +75,32 @@ target_link_libraries(citra_meta PRIVATE citra_cli citra_common fmt)
 
 if (ENABLE_QT)
     target_link_libraries(citra_meta PRIVATE citra_qt)
+
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Keep the same executable-relative path in the build tree, install and AppImage.
+        set(mods_root "${PROJECT_SOURCE_DIR}/src/android/app/src/main/assets/bundled_mods")
+        set(mods_output "$<PATH:NORMAL_PATH,$<TARGET_FILE_DIR:citra_meta>/../share/azahar/bundled_mods>")
+        file(GLOB_RECURSE mods_files CONFIGURE_DEPENDS RELATIVE "${mods_root}" "${mods_root}/*")
+        list(JOIN mods_files "\n" mods_inventory)
+        set(mods_list "${CMAKE_CURRENT_BINARY_DIR}/bundled_mods.list")
+        file(CONFIGURE OUTPUT "${mods_list}" CONTENT "@mods_inventory@\n" @ONLY)
+        set(mods_prune "${CMAKE_CURRENT_SOURCE_DIR}/PruneBundledMods.cmake")
+        add_custom_target(qt_bundled_mods
+            COMMAND "${CMAKE_COMMAND}" "-Dmods_output=${mods_output}" "-Dmods_list=${mods_list}"
+                    -P "${mods_prune}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${mods_root}" "${mods_output}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${mods_list}" "${mods_output}.list"
+            VERBATIM)
+        add_dependencies(citra_meta qt_bundled_mods)
+
+        install(CODE "set(mods_list \"${mods_list}\")")
+        install(CODE [[
+            set(mods_output "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/share/azahar/bundled_mods")
+        ]])
+        install(SCRIPT "${mods_prune}")
+        install(DIRECTORY "${mods_root}" DESTINATION share/azahar)
+        install(FILES "${mods_list}" DESTINATION share/azahar)
+    endif()
 endif()
 
 if (ENABLE_ROOM)

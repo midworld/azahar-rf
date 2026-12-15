@@ -24,6 +24,10 @@ public:
     void Reload();
     void Save();
 
+    // Stored separately from the active session so opening properties cannot change a boot.
+    QString GetBundledMods() const;
+    void SetBundledMods(const QString& selection);
+
     static const std::array<int, Settings::NativeButton::NumButtons> default_buttons;
     static const std::array<std::array<int, 5>, Settings::NativeAnalog::NumAnalogs> default_analogs;
     static const std::vector<UISettings::Shortcut> default_hotkeys;
@@ -129,10 +133,16 @@ private:
      * @param The setting
      */
     template <typename Type, bool ranged>
-    void WriteBasicSetting(const Settings::Setting<Type, ranged>& setting);
+    void WriteBasicSetting(const Settings::Setting<Type, ranged>& setting) {
+        WriteBasicSetting(setting, setting.GetValue());
+    }
 
     template <typename Type, bool ranged>
-    void WriteBasicSetting(const Settings::Setting<std::vector<Type>, ranged>& setting);
+    void WriteBasicSetting(const Settings::Setting<Type, ranged>& setting, const Type& value);
+
+    template <typename Type, bool ranged>
+    void WriteBasicSetting(const Settings::Setting<std::vector<Type>, ranged>& setting,
+                           const std::vector<Type>& value);
 
     ConfigType type;
     std::unique_ptr<QSettings> qt_config;

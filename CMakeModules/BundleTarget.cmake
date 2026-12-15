@@ -147,6 +147,11 @@ if (BUNDLE_TARGET_EXECUTE)
             # The AppDir contains both ARM ELF classes, but its launcher is AArch64.
             list(APPEND appimage_env "ARCH=aarch64")
         endif()
+        if (enable_qt)
+            file(REMOVE_RECURSE "${appdir_path}/usr/share/azahar/bundled_mods")
+            file(COPY "${source_path}/src/android/app/src/main/assets/bundled_mods"
+                 DESTINATION "${appdir_path}/usr/share/azahar")
+        endif()
 
         # appimagetool recommends a PNG/XPM .DirIcon (SVG is discouraged).
         file(COPY_FILE "${source_path}/dist/azahar.png" "${appdir_path}/org.azahar_emu.Azahar.png")

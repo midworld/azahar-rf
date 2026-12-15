@@ -43,6 +43,7 @@
 #include "citra_qt/applets/mii_selector.h"
 #include "citra_qt/applets/swkbd.h"
 #include "citra_qt/bootmanager.h"
+#include "citra_qt/bundled_mods.h"
 #ifdef ENABLE_DRM_LEASE
 #include "citra_qt/drm_lease/drm_lease_window.h"
 #endif
@@ -279,6 +280,7 @@ GMainWindow::GMainWindow(Core::System& system_)
       user_data_migrator{this}, config{std::make_unique<QtConfig>()}, emu_thread{nullptr} {
     Common::Log::Initialize();
     Common::Log::Start();
+    QtBundledMods::Initialize();
 
     Debugger::ToggleConsole();
 
@@ -1633,6 +1635,10 @@ bool GMainWindow::LoadROM(const QString& filename) {
 void GMainWindow::BootGame(const QString& filename) {
     if (emu_thread) {
         ShutdownGame();
+        if (emu_thread) {
+            // Video dumping can defer shutdown. Keep the running game's settings intact.
+            return;
+        }
     }
 
     // NOTE: We could make this not hardcoded, but it's a temp thing anyway so probs not worth. -OS
@@ -1668,6 +1674,7 @@ void GMainWindow::BootGame(const QString& filename) {
         return;
     }
 
+    QtBundledMods::Reset();
     show_artic_label = is_artic;
 
     LOG_INFO(Frontend, "Azahar starting...");
@@ -1696,6 +1703,7 @@ void GMainWindow::BootGame(const QString& filename) {
             title_id == 0 ? name : fmt::format("{:016X}", title_id);
         LOG_INFO(Frontend, "Loading per application config file for title {}", config_file_name);
         QtConfig per_game_config(config_file_name, QtConfig::ConfigType::PerGameConfig);
+        QtBundledMods::PrepareForBoot(title_id, per_game_config.GetBundledMods());
     }
 
     // Artic Server cannot accept a client multiple times, so multiple loaders are not
@@ -1721,6 +1729,9 @@ void GMainWindow::BootGame(const QString& filename) {
     config->Save();
 
     if (!LoadROM(filename)) {
+        QtBundledMods::ShowNotice(this);
+        QtBundledMods::Reset();
+        Settings::RestoreGlobalState(false);
         render_window->ReleaseRenderTarget();
         secondary_window->ReleaseRenderTarget();
         return;
@@ -1860,6 +1871,7 @@ void GMainWindow::ShutdownGame() {
     system.SetNativeExecutionStopping(false);
 #endif
     emu_thread = nullptr;
+    QtBundledMods::Reset();
 
     system.EjectCartridge();
 
@@ -1924,6 +1936,7 @@ void GMainWindow::ShutdownGame() {
     // When closing the game, destroy the GLWindow to clear the context after the game is closed
     render_window->ReleaseRenderTarget();
     secondary_window->ReleaseRenderTarget();
+    Settings::RestoreGlobalState(false);
 }
 
 #ifdef ENABLE_DEVELOPER_OPTIONS
@@ -2897,7 +2910,6 @@ void GMainWindow::OnStopGame() {
 
     ShutdownGame();
     graphics_api_button->setEnabled(true);
-    Settings::RestoreGlobalState(false);
     UpdateStatusButtons();
 }
 
@@ -3963,6 +3975,8 @@ void GMainWindow::UpdateStatusBar() {
         return;
     }
 
+    QtBundledMods::ShowNotice(this);
+
     // Update movie status
     const u64 current = movie.GetCurrentInputIndex();
     const u64 total = movie.GetTotalInputCount();
@@ -4662,6 +4676,12 @@ void GMainWindow::OnConfigurePerGame() {
 }
 
 void GMainWindow::OpenPerGameConfiguration(u64 title_id, const QString& file_name) {
+    // Constructing the dialog loads overrides into the active session, even on Cancel.
+    if (emulation_running && file_name != game_path) {
+        QMessageBox::information(this, tr("Properties"),
+                                 tr("Stop the current game before editing another game's settings."));
+        return;
+    }
     Settings::SetConfiguringGlobal(false);
     ConfigurePerGame dialog(this, title_id, file_name, gl_renderer, physical_devices, system);
     const auto result = dialog.exec();
