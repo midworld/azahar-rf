@@ -23,6 +23,11 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
     ui->physical_device_combo->setEnabled(!is_powered_on);
     ui->toggle_accurate_mul->setEnabled(!is_powered_on);
 #if defined(__linux__) && defined(ENABLE_VULKAN)
+    ui->stand_in_group->setEnabled(!is_powered_on && !physical_devices.empty() &&
+                                   (!Settings::IsConfiguringGlobal() ||
+                                    Settings::values.stand_in_shaders.UsingGlobal()));
+    connect(ui->toggle_async_shaders, &QCheckBox::toggled, ui->stand_in_shaders,
+            &QWidget::setEnabled);
     const auto override_value = qgetenv("AZAHAR_VK_QUATERNION_GS");
     if (override_value == "0" || override_value == "1") {
         ui->use_quaternion_gs->setProperty("launcherOverride", override_value == "1");
@@ -35,6 +40,7 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
     }
 #else
     ui->use_quaternion_gs->hide();
+    ui->stand_in_group->hide();
 #endif
     ui->toggle_async_shaders->setEnabled(!is_powered_on);
     ui->toggle_async_present->setEnabled(!is_powered_on);
@@ -111,6 +117,21 @@ void ConfigureGraphics::SetConfiguration() {
             .arg(((double)ui->delay_render_slider->value()) / 1000, 0, 'f', 3)
             .rightJustified(QString::fromStdString("000000000").size()));
 
+#if defined(__linux__) && defined(ENABLE_VULKAN)
+    // RF's Vulkan rasterizer treats On and Auto identically, including on full-rate GPUs.
+    const auto& stand_in = Settings::values.stand_in_shaders;
+    const int mode = stand_in.GetValue() == Settings::StandInShaders::Off ? 0 : 1;
+    if (Settings::IsConfiguringGlobal()) {
+        ui->stand_in_shaders->setCurrentIndex(mode);
+    } else {
+        ui->stand_in_shaders->setCurrentIndex(stand_in.UsingGlobal()
+                                                 ? ConfigurationShared::USE_GLOBAL_INDEX
+                                                 : ConfigurationShared::USE_GLOBAL_OFFSET + mode);
+        ConfigurationShared::SetHighlight(ui->stand_in_label, !stand_in.UsingGlobal());
+    }
+    ui->stand_in_shaders->setEnabled(Settings::values.async_shader_compilation.GetValue());
+#endif
+
     if (!Settings::IsConfiguringGlobal()) {
         ConfigurationShared::SetHighlight(ui->graphics_api_group,
                                           !Settings::values.graphics_api.UsingGlobal());
@@ -175,6 +196,12 @@ void ConfigureGraphics::ApplyConfiguration() {
                                              ui->physical_device_combo);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.async_shader_compilation,
                                              ui->toggle_async_shaders, async_shader_compilation);
+#if defined(__linux__) && defined(ENABLE_VULKAN)
+    if (!ui->stand_in_group->isHidden() && ui->stand_in_shaders->isEnabled()) {
+        ConfigurationShared::ApplyPerGameSetting(&Settings::values.stand_in_shaders,
+                                                 ui->stand_in_shaders);
+    }
+#endif
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.async_presentation,
                                              ui->toggle_async_present, async_presentation);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.spirv_shader_gen,
@@ -256,6 +283,11 @@ void ConfigureGraphics::SetupPerGameUI() {
     ui->toggle_shader_jit->setVisible(false);
     ui->toggle_display_refresh_rate_detection->setVisible(false);
 
+#if defined(__linux__) && defined(ENABLE_VULKAN)
+    ConfigurationShared::SetColoredComboBox(
+        ui->stand_in_shaders, ui->stand_in_label,
+        Settings::values.stand_in_shaders.GetValue(true) == Settings::StandInShaders::Off ? 0 : 1);
+#endif
     ConfigurationShared::SetColoredComboBox(
         ui->graphics_api_combo, ui->graphics_api_group,
         static_cast<u32>(Settings::values.graphics_api.GetValue(true)));
@@ -328,6 +360,7 @@ void ConfigureGraphics::SetPhysicalDeviceComboVisibility(int index) {
     ui->spirv_shader_gen->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     ui->use_quaternion_gs->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
+    ui->stand_in_group->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
 #endif
     ui->disable_spirv_optimizer->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
     ui->opengl_renderer_group->setVisible(effective_api == Settings::GraphicsAPI::OpenGL);

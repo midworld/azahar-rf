@@ -749,6 +749,7 @@ void QtConfig::ReadRendererValues() {
     ReadGlobalSetting(Settings::values.shaders_accurate_mul);
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     ReadGlobalSetting(Settings::values.use_quaternion_gs);
+    ReadGlobalSetting(Settings::values.stand_in_shaders);
 #endif
     ReadGlobalSetting(Settings::values.use_disk_shader_cache);
     ReadGlobalSetting(Settings::values.use_vsync);
@@ -1323,6 +1324,7 @@ void QtConfig::SaveRendererValues() {
     WriteGlobalSetting(Settings::values.shaders_accurate_mul);
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     WriteGlobalSetting(Settings::values.use_quaternion_gs);
+    WriteGlobalSetting(Settings::values.stand_in_shaders);
 #endif
     WriteGlobalSetting(Settings::values.use_disk_shader_cache);
     WriteGlobalSetting(Settings::values.use_vsync);
