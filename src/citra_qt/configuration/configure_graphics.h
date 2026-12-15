@@ -9,6 +9,8 @@
 #include <QString>
 #include <QWidget>
 
+class ConfigureScreenFilters;
+
 namespace Ui {
 class ConfigureGraphics;
 }
@@ -49,5 +51,8 @@ private:
     ConfigurationShared::CheckState disable_spirv_optimizer;
     ConfigurationShared::CheckState simulate_3ds_gpu_timings;
     std::unique_ptr<Ui::ConfigureGraphics> ui;
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    ConfigureScreenFilters* screen_filters;
+#endif
     QColor bg_color;
 };

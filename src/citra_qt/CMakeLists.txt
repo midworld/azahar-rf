@@ -382,6 +382,19 @@ if (ENABLE_FFMPEG)
     target_include_directories(citra_qt PRIVATE ${FFMPEG_INCLUDE_DIRS})
 endif()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_VULKAN)
+    option(ENABLE_QT_RF_SCREEN_FILTERS "Expose experimental Vulkan screen filters in Qt" OFF)
+    if (ENABLE_QT_RF_SCREEN_FILTERS)
+        target_compile_definitions(citra_qt PRIVATE ENABLE_QT_RF_SCREEN_FILTERS)
+        target_sources(citra_qt PRIVATE
+            configuration/configure_screen_filters.cpp
+            configuration/configure_screen_filters.h
+            configuration/shader_preset.cpp
+            configuration/shader_preset.h
+        )
+    endif()
+endif()
+
 # Secondary screen on a DRM lease (drm-lease-v1 + VK_KHR_display + evdev touch).
 # Linux only; requires wayland-client, wayland-protocols, wayland-scanner, libdrm.
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_VULKAN)

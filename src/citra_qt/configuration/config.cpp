@@ -9,6 +9,9 @@
 #include <QVariant>
 #include <QVector>
 #include "citra_qt/configuration/config.h"
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+#include "citra_qt/configuration/shader_preset.h"
+#endif
 #include "citra_qt/setting_qkeys.h"
 #include "common/file_util.h"
 #include "common/settings.h"
@@ -582,7 +585,16 @@ void QtConfig::ReadLayoutValues() {
     ReadGlobalSetting(Settings::values.filter_mode);
     ReadGlobalSetting(Settings::values.pp_shader_name);
     ReadGlobalSetting(Settings::values.anaglyph_shader_name);
+#if !defined(__linux__) || defined(ENABLE_QT_RF_SCREEN_FILTERS)
     ReadGlobalSetting(Settings::values.shader_preset);
+#endif
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    auto& preset = Settings::values.shader_preset;
+    if ((global || !preset.UsingGlobal()) && !preset.GetValue().empty() &&
+        !QtShaderPreset::IsAvailable(QString::fromStdString(preset.GetValue()))) {
+        preset.SetValue({});
+    }
+#endif
     ReadGlobalSetting(Settings::values.layout_option);
     ReadGlobalSetting(Settings::values.aspect_ratio);
 #ifdef ENABLE_VULKAN
@@ -762,6 +774,15 @@ void QtConfig::ReadRendererValues() {
     ReadGlobalSetting(Settings::values.use_quaternion_gs);
     ReadGlobalSetting(Settings::values.stand_in_shaders);
 #endif
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    ReadGlobalSetting(Settings::values.screen_upscaling);
+    if (Settings::values.screen_upscaling.GetValue() > Settings::ScreenUpscaling::Cubic) {
+        Settings::values.screen_upscaling = Settings::ScreenUpscaling::Filter;
+    }
+    ReadGlobalSetting(Settings::values.screen_upscaling_sharpness);
+    ReadGlobalSetting(Settings::values.screen_upscaling_bottom);
+    ReadGlobalSetting(Settings::values.screen_supersampling);
+#endif
     ReadGlobalSetting(Settings::values.use_disk_shader_cache);
     ReadGlobalSetting(Settings::values.use_vsync);
     ReadGlobalSetting(Settings::values.use_limit_frames_ahead_of_gpu);
@@ -769,7 +790,9 @@ void QtConfig::ReadRendererValues() {
     ReadGlobalSetting(Settings::values.use_display_refresh_rate_detection);
     ReadGlobalSetting(Settings::values.resolution_factor);
     ReadGlobalSetting(Settings::values.bottom_resolution_factor);
+#if !defined(__linux__) || defined(ENABLE_QT_RF_SCREEN_FILTERS)
     ReadGlobalSetting(Settings::values.dynamic_resolution);
+#endif
     ReadGlobalSetting(Settings::values.antialiasing);
     ReadGlobalSetting(Settings::values.use_integer_scaling);
     ReadGlobalSetting(Settings::values.frame_limit);
@@ -1196,7 +1219,9 @@ void QtConfig::SaveLayoutValues() {
     WriteGlobalSetting(Settings::values.filter_mode);
     WriteGlobalSetting(Settings::values.pp_shader_name);
     WriteGlobalSetting(Settings::values.anaglyph_shader_name);
+#if !defined(__linux__) || defined(ENABLE_QT_RF_SCREEN_FILTERS)
     WriteGlobalSetting(Settings::values.shader_preset);
+#endif
     WriteGlobalSetting(Settings::values.layout_option);
     WriteGlobalSetting(Settings::values.aspect_ratio);
 #ifdef ENABLE_VULKAN
@@ -1337,6 +1362,12 @@ void QtConfig::SaveRendererValues() {
     WriteGlobalSetting(Settings::values.use_quaternion_gs);
     WriteGlobalSetting(Settings::values.stand_in_shaders);
 #endif
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    WriteGlobalSetting(Settings::values.screen_upscaling);
+    WriteGlobalSetting(Settings::values.screen_upscaling_sharpness);
+    WriteGlobalSetting(Settings::values.screen_upscaling_bottom);
+    WriteGlobalSetting(Settings::values.screen_supersampling);
+#endif
     WriteGlobalSetting(Settings::values.use_disk_shader_cache);
     WriteGlobalSetting(Settings::values.use_vsync);
     WriteGlobalSetting(Settings::values.use_limit_frames_ahead_of_gpu);
@@ -1344,7 +1375,9 @@ void QtConfig::SaveRendererValues() {
     WriteGlobalSetting(Settings::values.use_display_refresh_rate_detection);
     WriteGlobalSetting(Settings::values.resolution_factor);
     WriteGlobalSetting(Settings::values.bottom_resolution_factor);
+#if !defined(__linux__) || defined(ENABLE_QT_RF_SCREEN_FILTERS)
     WriteGlobalSetting(Settings::values.dynamic_resolution);
+#endif
     WriteGlobalSetting(Settings::values.antialiasing);
     WriteGlobalSetting(Settings::values.use_integer_scaling);
     WriteGlobalSetting(Settings::values.frame_limit);

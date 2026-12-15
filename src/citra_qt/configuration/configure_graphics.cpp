@@ -6,6 +6,9 @@
 #include <QStandardItemModel>
 #include "citra_qt/configuration/configuration_shared.h"
 #include "citra_qt/configuration/configure_graphics.h"
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+#include "citra_qt/configuration/configure_screen_filters.h"
+#endif
 #include "common/settings.h"
 #include "ui_configure_graphics.h"
 #ifdef ENABLE_VULKAN
@@ -18,6 +21,12 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
     ui->setupUi(this);
 
     SetupPerGameUI();
+
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    screen_filters = new ConfigureScreenFilters(this);
+    ui->verticalLayout->insertWidget(2, screen_filters);
+    screen_filters->setEnabled(!is_powered_on && !physical_devices.empty());
+#endif
 
     ui->graphics_api_combo->setEnabled(!is_powered_on);
     ui->physical_device_combo->setEnabled(!is_powered_on);
@@ -111,6 +120,9 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
 ConfigureGraphics::~ConfigureGraphics() = default;
 
 void ConfigureGraphics::SetConfiguration() {
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    screen_filters->SetConfiguration();
+#endif
     ui->delay_render_slider->setValue(Settings::values.delay_game_render_thread_us.GetValue());
     ui->delay_render_display_label->setText(
         QStringLiteral("%1 ms")
@@ -190,6 +202,9 @@ void ConfigureGraphics::SetConfiguration() {
 }
 
 void ConfigureGraphics::ApplyConfiguration() {
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    screen_filters->ApplyConfiguration();
+#endif
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.graphics_api,
                                              ui->graphics_api_combo);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.physical_device,
@@ -361,6 +376,9 @@ void ConfigureGraphics::SetPhysicalDeviceComboVisibility(int index) {
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     ui->use_quaternion_gs->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
     ui->stand_in_group->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
+#endif
+#ifdef ENABLE_QT_RF_SCREEN_FILTERS
+    screen_filters->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
 #endif
     ui->disable_spirv_optimizer->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
     ui->opengl_renderer_group->setVisible(effective_api == Settings::GraphicsAPI::OpenGL);
