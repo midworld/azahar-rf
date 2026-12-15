@@ -900,7 +900,9 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
                                                     Common::TraceMarkers::NoJitCodeCache);
         if (!keep_code) {
             jit_code_cache.reset();
-        } else if (!jit_code_cache || jit_code_cache->GetProgramId() != program_id) {
+        } else if (!jit_code_cache || jit_code_cache->GetProgramId() != program_id ||
+                   jit_code_cache->UsesHostMmu() != memory->UsesHostMmu()) {
+            // A state restore can recreate memory without the previous host mappings.
             jit_code_cache.reset();
             jit_code_cache = std::make_unique<JitCodeCache>(program_id, memory->UsesHostMmu());
         }

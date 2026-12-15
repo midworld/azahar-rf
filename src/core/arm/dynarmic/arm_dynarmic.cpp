@@ -831,11 +831,16 @@ std::unique_ptr<Dynarmic::A32::Jit> ARM_Dynarmic::MakeJit() {
 #endif
 
 #if CITRA_ARCH(arm64) && defined(__linux__)
+    // A single page table can fail to reserve its view even with shared backing.
+    // Its register layout can differ from that of blocks in the title's MMU cache.
+    if (!config.fastmem_pointer && memory.UsesHostMmu()) {
+        config.code_cache = nullptr;
+    }
     config.translate_directly = true;
     config.direct_translation_without =
         (Common::TraceMarkers::Experiments4() & Common::TraceMarkers::TranslationWithout) / 256;
     if (AheadTranslation* const ahead = system.GetAheadTranslation();
-        ahead && config.translate_directly) {
+        ahead && config.fastmem_pointer) {
         config.translated_ahead = &ahead->Translated();
     }
 #ifdef CITRA_ENABLE_TRACE_MARKERS

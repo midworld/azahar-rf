@@ -48,6 +48,10 @@ public:
         return program_id;
     }
 
+    bool UsesHostMmu() const {
+        return host_mmu;
+    }
+
     /// Returns a block kept for the location, the newest for index 0, or an empty span. Valid
     /// until the next call to Store.
     std::span<const std::byte> Lookup(u64 location, std::size_t index);
