@@ -117,6 +117,9 @@ if (BUNDLE_TARGET_EXECUTE)
             set(extra_linuxdeploy_args --plugin qt)
         endif()
 
+        # A prior bundle may have left an ARM32 runner in this staging directory.
+        file(REMOVE "${appdir_path}/usr/libexec/azahar/azahar-nce-runner")
+
         # Set up app icon
         file(COPY_FILE "${source_path}/dist/azahar.svg" "${CMAKE_BINARY_DIR}/dist/org.azahar_emu.Azahar.svg")
 
@@ -136,12 +139,21 @@ if (BUNDLE_TARGET_EXECUTE)
             message(FATAL_ERROR "linuxdeploy failed to create AppDir w/ exit code ${linuxdeploy_appdir_result}:\n${linuxdeploy_appdir_error}")
         endif()
 
+        set(appimage_env "OUTPUT=${bundle_dir}/${executable_name}.AppImage")
+        if (NCE_RUNNER)
+            # The runner is static ARM32. Keep it out of linuxdeploy's ARM64 dependency scan.
+            file(INSTALL DESTINATION "${appdir_path}/usr/libexec/azahar" TYPE PROGRAM
+                FILES "${NCE_RUNNER}")
+            # The AppDir contains both ARM ELF classes, but its launcher is AArch64.
+            list(APPEND appimage_env "ARCH=aarch64")
+        endif()
+
         # appimagetool recommends a PNG/XPM .DirIcon (SVG is discouraged).
         file(COPY_FILE "${source_path}/dist/azahar.png" "${appdir_path}/org.azahar_emu.Azahar.png")
 
         message(STATUS "Creating AppImage for executable ${executable_path}")
         execute_process(COMMAND ${CMAKE_COMMAND} -E env
-            "OUTPUT=${bundle_dir}/${executable_name}.AppImage"
+            ${appimage_env}
             "${linuxdeploy_executable}"
             --output appimage
             --appdir "${appdir_path}"
@@ -339,6 +351,9 @@ else()
             add_dependencies(bundle ${target_name})
         endif()
 
+        if (target_name STREQUAL "citra_meta")
+            set(bundle_nce_runner "${CITRA_LINUX_NCE_RUNNER}")
+        endif()
         add_custom_command(TARGET ${dest_target} POST_BUILD
             COMMAND ${CMAKE_COMMAND}
             "-DQT_HOST_PATH=\"${QT_HOST_PATH}\""
@@ -353,6 +368,7 @@ else()
             "-DIN_PLACE=${in_place}"
             "-DIS_MINGW=${MINGW}"
             "-DLINUXDEPLOY=${CMAKE_BINARY_DIR}/externals/linuxdeploy/squashfs-root/AppRun"
+            "-DNCE_RUNNER=${bundle_nce_runner}"
             -P "${CMAKE_SOURCE_DIR}/CMakeModules/BundleTarget.cmake"
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
     endfunction()

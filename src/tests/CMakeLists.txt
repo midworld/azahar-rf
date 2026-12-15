@@ -30,6 +30,11 @@ add_executable(tests
     audio_core/merryhime_3ds_audio/audio_test_biquad_filter.cpp
 )
 
+if (ENABLE_LINUX_NCE)
+    target_sources(tests PRIVATE core/arm/nce.cpp)
+    set_source_files_properties(core/arm/nce.cpp PROPERTIES COMPILE_DEFINITIONS CITRA_LINUX_NCE=1)
+endif()
+
 create_target_directory_groups(tests)
 
 if (BSD STREQUAL "NetBSD")

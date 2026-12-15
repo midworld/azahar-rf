@@ -128,6 +128,8 @@ option(USE_SYSTEM_TEAKRA "Use system teakra lib (instead of the bundled one)" OF
 option(ENABLE_QT "Enable the Qt frontend" ON)
 option(ENABLE_QT_TRANSLATION "Enable translations for the Qt frontend" ON)
 option(ENABLE_QT_UPDATE_CHECKER "Enable built-in update checker for the Qt frontend" OFF)
+CMAKE_DEPENDENT_OPTION(ENABLE_LINUX_NCE "Enable experimental native code execution on Linux ARM64" OFF
+    "CMAKE_SYSTEM_NAME STREQUAL Linux;CMAKE_SYSTEM_PROCESSOR MATCHES \"^(aarch64|arm64)$\";ENABLE_QT;NOT ENABLE_LIBRETRO" OFF)
 
 CMAKE_DEPENDENT_OPTION(ENABLE_TESTS "Enable generating tests executable" ON "NOT IOS" OFF)
 CMAKE_DEPENDENT_OPTION(ENABLE_ROOM "Enable dedicated room functionality" ON "NOT ANDROID AND NOT IOS" OFF)
@@ -401,6 +403,13 @@ if (NOT DEFINED ARCHITECTURE)
     set(ARCHITECTURE "GENERIC")
 endif()
 message(STATUS "Target architecture: ${ARCHITECTURE}")
+
+if (ENABLE_LINUX_NCE)
+    if (NOT "arm64" IN_LIST ARCHITECTURE)
+        message(FATAL_ERROR "ENABLE_LINUX_NCE requires an AArch64 application compiler")
+    endif()
+    include(LinuxNceRunner)
+endif()
 
 
 # Configure C++ standard
@@ -676,14 +685,14 @@ endif()
 # http://standards.freedesktop.org/shared-mime-info-spec/shared-mime-info-spec-latest.html
 if(ENABLE_QT AND UNIX AND NOT APPLE)
     install(FILES "${PROJECT_SOURCE_DIR}/dist/azahar.desktop"
-            DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications"
+            DESTINATION "share/applications"
             RENAME "org.azahar_emu.Azahar.desktop")
     install(FILES "${PROJECT_SOURCE_DIR}/dist/azahar.svg"
-            DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/scalable/apps"
+            DESTINATION "share/icons/hicolor/scalable/apps"
             RENAME "org.azahar_emu.Azahar.svg")
     install(FILES "${PROJECT_SOURCE_DIR}/dist/azahar.png"
-            DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/512x512/apps"
+            DESTINATION "share/icons/hicolor/512x512/apps"
             RENAME "org.azahar_emu.Azahar.png")
     install(FILES "${PROJECT_SOURCE_DIR}/dist/org.azahar_emu.Azahar.xml"
-            DESTINATION "${CMAKE_INSTALL_PREFIX}/share/mime/packages")
+            DESTINATION "share/mime/packages")
 endif()

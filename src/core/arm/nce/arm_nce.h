@@ -140,7 +140,11 @@ private:
     u32 fpexc = 0;
     bool jit_owns = false;
     bool native = true;
+#ifdef CITRA_LINUX_NCE
+    bool code_changed = false; // The first attachment already triggers a scan.
+#else
     bool code_changed = true;
+#endif
     std::atomic<bool> halt{false};
 
     struct Counts {

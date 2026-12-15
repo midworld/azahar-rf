@@ -1831,6 +1831,9 @@ void GMainWindow::ShutdownGame() {
 #endif
 
     emu_thread->RequestStop();
+#ifdef CITRA_LINUX_NCE
+    system.SetNativeExecutionStopping(true);
+#endif
 
     // Release emu threads from any breakpoints
     // This belongs after RequestStop() and before wait() because if emulation stops on a GPU
@@ -1853,6 +1856,9 @@ void GMainWindow::ShutdownGame() {
 
     // Wait for emulation thread to complete and delete it
     emu_thread->wait();
+#ifdef CITRA_LINUX_NCE
+    system.SetNativeExecutionStopping(false);
+#endif
     emu_thread = nullptr;
 
     system.EjectCartridge();
@@ -4312,6 +4318,13 @@ void GMainWindow::OnCoreError(Core::System::ResultStatus result, std::string det
         message =
             tr(fmt::format("A communication error has occurred. The game will quit.\n{}", details)
                    .c_str());
+        error_severity_icon = QMessageBox::Icon::Critical;
+        can_continue = false;
+    } else if (result == Core::System::ResultStatus::ErrorNativeExecution) {
+        title = tr("Native Code Execution Stopped");
+        message = tr("The native code execution process ended before saving the current CPU "
+                     "state. The game will stop. To use the JIT, disable native code execution "
+                     "before starting the game again.");
         error_severity_icon = QMessageBox::Icon::Critical;
         can_continue = false;
     } else if (result == Core::System::ResultStatus::ErrorShaderCacheCrash) {

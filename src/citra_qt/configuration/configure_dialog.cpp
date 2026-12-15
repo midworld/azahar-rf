@@ -66,6 +66,8 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_, Cor
     hotkeys_controller_tab->Populate(registry);
     PopulateSelectionList();
 
+    connect(debug_tab.get(), &ConfigureDebug::CpuJitToggled, system_tab.get(),
+            &ConfigureSystem::SetCpuJitEnabled);
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
     connect(ui->selectorList, &QListWidget::itemSelectionChanged, this,
             &ConfigureDialog::UpdateVisibleTabs);

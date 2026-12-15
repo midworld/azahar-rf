@@ -105,5 +105,5 @@ if (ENABLE_QT AND MSVC)
 endif()
 
 if(UNIX AND NOT APPLE)
-    install(TARGETS citra_meta RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}/bin")
+    install(TARGETS citra_meta RUNTIME DESTINATION bin)
 endif()

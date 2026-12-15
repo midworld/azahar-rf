@@ -42,8 +42,10 @@ public:
     void ApplyConfiguration();
     void SetConfiguration();
     void RetranslateUI();
+    void SetCpuJitEnabled(bool enabled);
 
 private:
+    void ProbeNativeExecution();
     void ReadSystemSettings();
     void ConfigureTime();
 
@@ -68,6 +70,8 @@ private:
     ConfigurationShared::CheckState lle_applets;
     ConfigurationShared::CheckState required_online_lle_modules;
     bool enabled = false;
+    bool cpu_jit_enabled = false;
+    bool nce_available = false;
 
     std::shared_ptr<Service::CFG::Module> cfg;
     std::u16string username;

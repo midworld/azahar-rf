@@ -394,6 +394,9 @@ public:
     /// where it is. Empty otherwise.
     [[nodiscard]] std::span<u8> GetHostPool() const;
 
+    /// An importable pool for the renderer on platforms that enable GPU sharing.
+    [[nodiscard]] std::span<u8> GetHostPoolForGpu() const;
+
     /// The descriptor the host pool is made from, for another process to map it (native code
     /// execution), or -1. Closed by CloseHostPoolDescriptor, which has to come before a host GPU
     /// is handed the pool (see Common::SharedBacking).

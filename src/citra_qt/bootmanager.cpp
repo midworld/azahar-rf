@@ -199,7 +199,9 @@ void EmuThread::run() {
             const Core::System::ResultStatus result = system.RunLoop();
             if (result == Core::System::ResultStatus::ShutdownRequested) {
                 // Notify frontend we shutdown
-                emit ErrorThrown(result, "");
+                if (!stop_run) {
+                    emit ErrorThrown(result, "");
+                }
                 // End emulation execution
                 break;
             }

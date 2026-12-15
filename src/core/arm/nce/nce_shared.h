@@ -16,7 +16,12 @@ extern "C" {
 #endif
 
 #define NCE_MAGIC 0x3145434Eu // "NCE1"
+#ifdef CITRA_LINUX_NCE
+// The runner must discard private instruction replacements when mappings change.
+#define NCE_VERSION 20u
+#else
 #define NCE_VERSION 19u
+#endif
 
 /// The descriptors the runner is started with
 #define NCE_FD_CONTROL 3

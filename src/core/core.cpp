@@ -229,6 +229,12 @@ SliceTally& Tally() {
 #endif
 
 System::ResultStatus System::RunLoop(bool tight_loop) {
+#ifdef CITRA_LINUX_NCE
+    // A resume or SingleStep can race the frontend's handling of a failed native slice.
+    if (nce_session && nce_session->GetHost().LostGuestState()) [[unlikely]] {
+        return ResultStatus::ErrorNativeExecution;
+    }
+#endif
     status = ResultStatus::Success;
 
     if (!IsPoweredOn()) {
@@ -911,6 +917,11 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
         // Where the host's processor runs the game's code itself: the JIT only for what it
         // cannot run as the console would
         nce_session = NCE::Session::Start(*memory, num_cores);
+#ifdef CITRA_LINUX_NCE
+        if (nce_session) {
+            nce_session->GetHost().SetStopFlag(native_execution_stopping);
+        }
+#endif
         sync_slack_ticks = nce_session ? NCE::Tunable("sync_ticks", NATIVE_SYNC_SLACK_TICKS)
                                        : JIT_SYNC_SLACK_TICKS;
         least_round_ticks = nce_session ? NCE::Tunable("round_ticks", NATIVE_LEAST_ROUND_TICKS) : 0;
@@ -923,6 +934,9 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
         } else
 #endif
         {
+#ifdef CITRA_LINUX_NCE
+            LOG_INFO(Core_ARM11, "CPU backend: Dynarmic JIT");
+#endif
             for (u32 i = 0; i < num_cores; ++i) {
                 cpu_cores.push_back(std::make_shared<ARM_Dynarmic>(
                     *this, *memory, i, timing->GetTimer(i), *exclusive_monitor));

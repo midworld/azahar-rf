@@ -116,7 +116,8 @@ public:
         ShutdownRequested,           ///< Emulated program requested a system shutdown
         ErrorShaderCacheCrash,       ///< The emulator crashed the last time it built the disk
                                      ///< shader cache
-        ErrorUnknown                 ///< Any other error
+        ErrorUnknown,                ///< Any other error
+        ErrorNativeExecution,        ///< The native execution runner lost guest CPU state
     };
 
     explicit System();
@@ -159,6 +160,12 @@ public:
      * @return Result status, indicating whethor or not the operation succeeded.
      */
     [[nodiscard]] ResultStatus SingleStep();
+
+    /// Set by the frontend only while joining the emulation thread. This outlives
+    /// native sessions replaced during a reset or state load.
+    void SetNativeExecutionStopping(bool stopping) {
+        native_execution_stopping.store(stopping, std::memory_order_release);
+    }
 
     /// Shutdown the emulated system.
     void Shutdown(bool is_deserializing = false);
@@ -538,6 +545,7 @@ private:
     std::unique_ptr<JitCodeCache> jit_code_cache;
     /// (Shared for its type to be unknown here: there is none but on one kind of host)
     std::shared_ptr<AheadTranslation> ahead_translation;
+    std::atomic_bool native_execution_stopping{false};
     /// Native code execution's runner, where the game's code runs natively (Core::ARM_Native).
     /// Declared before the cores, which use it. (Shared for the same reason.)
     std::shared_ptr<NCE::Session> nce_session;

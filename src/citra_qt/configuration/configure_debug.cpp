@@ -34,6 +34,7 @@ ConfigureDebug::ConfigureDebug(bool is_powered_on_, QWidget* parent)
     ui->setupUi(this);
     SetConfiguration();
 
+    connect(ui->toggle_cpu_jit, &QCheckBox::toggled, this, &ConfigureDebug::CpuJitToggled);
     connect(ui->toggle_gdbstub, &QCheckBox::clicked,
             [this](bool checked) { ui->debug_next_process->setEnabled(checked); });
 

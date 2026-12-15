@@ -3,6 +3,13 @@
 // Refer to the LICENSE.txt file included.
 
 #include <cstring>
+#ifdef CITRA_LINUX_NCE
+#include <QCoreApplication>
+#include <QProcess>
+#include <QTimer>
+#include "core/arm/nce/nce_shared.h"
+#include "core/arm/nce/nce_support.h"
+#endif
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QMessageBox>
@@ -300,13 +307,61 @@ ConfigureSystem::ConfigureSystem(Core::System& system_, QWidget* parent)
 
     SetupPerGameUI();
     ConfigureTime();
+#ifdef CITRA_LINUX_NCE
+    if (Settings::IsConfiguringGlobal()) {
+        ProbeNativeExecution();
+    }
+#endif
     UpdateBatterySource(ui->combo_battery_state_source->currentIndex());
 }
 
 ConfigureSystem::~ConfigureSystem() = default;
 
+void ConfigureSystem::SetCpuJitEnabled(bool jit_enabled) {
+    cpu_jit_enabled = jit_enabled;
+    ui->toggle_native_execution->setVisible(cpu_jit_enabled && nce_available);
+}
+
+#ifdef CITRA_LINUX_NCE
+void ConfigureSystem::ProbeNativeExecution() {
+    const auto path = Core::NCE::RunnerPath();
+    if (path.empty()) {
+        return;
+    }
+
+    // An executable bit and a missing aarch32_el0 list don't establish kernel support.
+    // Probe once per global dialog, independently of the user's current NCE preference.
+    auto* probe = new QProcess(QCoreApplication::instance());
+    connect(probe, &QProcess::finished, this, [this, probe](int code, QProcess::ExitStatus status) {
+        const u32 expected[] = {NCE_MAGIC, NCE_VERSION};
+        const QByteArray reply = probe->readAllStandardOutput();
+        if (status == QProcess::NormalExit && code == 0 && reply.size() == sizeof(expected) &&
+            std::memcmp(reply.constData(), expected, sizeof(expected)) == 0) {
+            nce_available = true;
+            SetCpuJitEnabled(cpu_jit_enabled);
+        }
+    });
+    connect(probe, &QProcess::finished, probe, &QObject::deleteLater);
+    connect(probe, &QProcess::errorOccurred, probe, [probe](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            probe->deleteLater();
+        }
+    });
+    QTimer::singleShot(2000, probe, &QProcess::kill);
+    probe->start(QString::fromStdString(path), {QStringLiteral("--probe")});
+}
+#endif
+
 void ConfigureSystem::SetConfiguration() {
     enabled = !system.IsPoweredOn();
+
+#ifdef CITRA_LINUX_NCE
+    SetCpuJitEnabled(Settings::values.use_cpu_jit.GetValue());
+    ui->toggle_native_execution->setEnabled(enabled);
+    ui->toggle_native_execution->setChecked(Settings::values.use_native_execution.GetValue());
+#else
+    ui->toggle_native_execution->hide();
+#endif
 
     if (!Settings::IsConfiguringGlobal()) {
         ConfigurationShared::SetHighlight(ui->region_label,
@@ -411,6 +466,11 @@ void ConfigureSystem::ReadSystemSettings() {
 
 void ConfigureSystem::ApplyConfiguration() {
     if (enabled) {
+#ifdef CITRA_LINUX_NCE
+        if (Settings::IsConfiguringGlobal() && !ui->toggle_native_execution->isHidden()) {
+            Settings::values.use_native_execution = ui->toggle_native_execution->isChecked();
+        }
+#endif
         ConfigurationShared::ApplyPerGameSetting(&Settings::values.region_value,
                                                  ui->region_combobox,
                                                  [](s32 index) { return index - 1; });

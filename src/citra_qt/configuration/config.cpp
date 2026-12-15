@@ -493,6 +493,9 @@ void QtConfig::ReadCoreValues() {
 
     if (global) {
         ReadBasicSetting(Settings::values.use_cpu_jit);
+#ifdef CITRA_LINUX_NCE
+        ReadBasicSetting(Settings::values.use_native_execution);
+#endif
         ReadBasicSetting(Settings::values.use_fastinterp);
         ReadBasicSetting(Settings::values.delay_start_for_lle_modules);
     }
@@ -1100,6 +1103,9 @@ void QtConfig::SaveCoreValues() {
 
     if (global) {
         WriteBasicSetting(Settings::values.use_cpu_jit);
+#ifdef CITRA_LINUX_NCE
+        WriteBasicSetting(Settings::values.use_native_execution);
+#endif
         WriteBasicSetting(Settings::values.use_fastinterp);
         WriteBasicSetting(Settings::values.delay_start_for_lle_modules);
     }

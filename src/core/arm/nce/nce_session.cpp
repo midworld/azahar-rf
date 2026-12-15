@@ -6,12 +6,20 @@
 
 #include <cstring>
 #include "common/logging/log.h"
+#include "common/settings.h"
 #include "core/arm/nce/nce_support.h"
 
 namespace Core::NCE {
 
 std::unique_ptr<Session> Session::Start(Memory::MemorySystem& memory, u32 num_cores) {
     if (!NativeExecutionWanted()) {
+#ifdef CITRA_LINUX_NCE
+        if (Settings::values.use_cpu_jit.GetValue() &&
+            Settings::values.use_native_execution.GetValue()) {
+            LOG_WARNING(Core_ARM11, "Native code execution not available, the JIT runs the game: "
+                                    "requires 4 KiB pages, an AArch32-capable CPU and an executable runner");
+        }
+#endif
         return nullptr;
     }
     const int descriptor = memory.GetHostPoolDescriptor();
@@ -32,6 +40,12 @@ std::unique_ptr<Session> Session::Start(Memory::MemorySystem& memory, u32 num_co
     // less: the emulation thread's waits for them went from 0.7 to 3.5 ms a frame in Monster
     // Hunter 4 Ultimate. On the prime core alone, see RunnerCoreMask.)
     options.cpu_mask = static_cast<u32>(Tunable("cores", static_cast<long>(RunnerCoreMask())));
+#ifdef CITRA_LINUX_NCE
+    if (options.cpu_mask == 0) {
+        LOG_WARNING(Core_ARM11, "No allowed AArch32 CPU for native execution, using the JIT");
+        return nullptr;
+    }
+#endif
     // How the runner's thread waits between runs. Watching for the next for a few microseconds,
     // in which most come (the emulator has only a supervisor call to answer, most of the time).
     // Then at rest, its processor idle between events, from which it begins a run within a
@@ -100,6 +114,12 @@ void Session::Attach(const std::shared_ptr<Memory::PageTable>& page_table) {
     if (attached) {
         memory.MirrorPageTable(*attached, nullptr);
     }
+#ifdef CITRA_LINUX_NCE
+    // Reset drops all private pages. The new process's executable VMAs will be
+    // scanned afresh, so never carry pending patches across a process switch.
+    invalidations.clear();
+    invalidations_pending.store(false, std::memory_order_release);
+#endif
     attached = page_table;
     if (attached) {
         // Laid out anew from the table (SetMirror begins with Reset)
@@ -108,6 +128,29 @@ void Session::Attach(const std::shared_ptr<Memory::PageTable>& page_table) {
         Reset();
     }
 }
+
+#ifdef CITRA_LINUX_NCE
+void Session::QueueInvalidation(u32 address, u32 length) {
+    std::scoped_lock lock{attach_mutex};
+    // Bound pending work even if all cores have fallen back to JIT. A full batch
+    // asks the executing core to rescan its executable mappings instead.
+    if (!attached || !length || address >= NCE_GUEST_TOP || invalidations.size() == NCE_MAX_OPS) {
+        return;
+    }
+    const auto range = std::pair{address, std::min(length, NCE_GUEST_TOP - address)};
+    // System broadcasts each range to every core sharing this one mirror.
+    if (invalidations.empty() || invalidations.back() != range) {
+        invalidations.push_back(range);
+        invalidations_pending.store(true, std::memory_order_release);
+    }
+}
+
+std::vector<std::pair<u32, u32>> Session::TakeInvalidations() {
+    std::scoped_lock lock{attach_mutex};
+    invalidations_pending.store(false, std::memory_order_release);
+    return std::exchange(invalidations, {});
+}
+#endif
 
 void Session::InvalidateCode(u32 address, u32 length) {
     host->Invalidate(address, length);

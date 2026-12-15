@@ -649,6 +649,16 @@ installed applications.</string>
               </property>
              </widget>
             </item>
+            <item row="25" column="0" colspan="2">
+             <widget class="QCheckBox" name="toggle_native_execution">
+              <property name="text">
+               <string>Enable native code execution (experimental)</string>
+              </property>
+              <property name="toolTip">
+               <string>Requires CPU JIT, a 4 KiB page size, and 32-bit ARM execution support. Applies when starting a game.</string>
+              </property>
+             </widget>
+            </item>
            </layout>
           </widget>
          </item>

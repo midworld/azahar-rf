@@ -35,6 +35,10 @@ struct Stop {
     /// The runner is gone: nothing in the core block is to be trusted beyond what was there
     /// before the run
     bool dead = false;
+#ifdef CITRA_LINUX_NCE
+    /// This command may have changed guest memory without publishing its final registers.
+    bool guest_state_lost = false;
+#endif
 };
 
 /// What the runner answers supervisor calls from by itself in a run (NceHandover has the same):
@@ -188,6 +192,22 @@ public:
     /// Whether the runner is still there
     bool Alive();
 
+#ifdef CITRA_LINUX_NCE
+    /// Installed before any CPU or memory mirror uses this host. Owned by System.
+    void SetStopFlag(const std::atomic_bool& flag) {
+        stop_requested = &flag;
+    }
+
+    bool StopRequested() const {
+        return stop_requested && stop_requested->load(std::memory_order_acquire);
+    }
+
+    /// Once a slice was lost, even a JIT step would replay an unknown amount of work.
+    bool LostGuestState() const {
+        return lost_guest_state;
+    }
+#endif
+
     std::uint32_t FailedOps() const {
         return control->ops_failed;
     }
@@ -256,6 +276,12 @@ private:
     void Queue(const NceOp& op);
     bool FlushLocked();
     void SendPreempt(std::uint32_t command);
+    bool ContinueWaiting();
+    bool ReapLocked(bool wait);
+    void StopRunnerLocked();
+#ifdef CITRA_LINUX_NCE
+    bool GuestStateLost(std::uint32_t command);
+#endif
     /// What a round of the clock takes: kept up with the time and rounds of a run that was
     /// timed, if it was long enough to say, and otherwise, every so many runs, with a watch of
     /// nothing made for it (a few microseconds)
@@ -265,8 +291,15 @@ private:
     void KeepRoundTime(std::uint64_t timer_counts, std::uint64_t rounds_made, double weight);
 
     NceControl* control = nullptr;
+    // Only the owner of this lock can signal or reap the child. Never acquire ops_mutex
+    // under it: the mapping thread may be polling for the same child's exit.
+    std::mutex process_mutex;
     int pid = -1;
-    bool dead = false;
+    std::atomic<bool> dead{false};
+#ifdef CITRA_LINUX_NCE
+    const std::atomic_bool* stop_requested = nullptr;
+    bool lost_guest_state = false; // Emulation thread only, shared by all guest cores
+#endif
     /// As waitpid gave it, once the runner has ended
     int exit_status = 0;
     std::mutex ops_mutex;

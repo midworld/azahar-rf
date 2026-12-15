@@ -32,8 +32,8 @@ class Instance;
  */
 class GuestMemory {
 public:
-    /// `pool` is what Memory::MemorySystem::GetHostPool() gave, which is empty if the emulated
-    /// memory is not kept in one piece. It has to outlive this.
+    /// An optional importable pool from Memory::MemorySystem::GetHostPoolForGpu().
+    /// The pool must outlive this object.
     GuestMemory(const Instance& instance, std::span<u8> pool);
     ~GuestMemory();
 

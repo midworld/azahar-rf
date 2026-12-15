@@ -288,20 +288,66 @@ Host::~Host() {
     if (control == nullptr) {
         return;
     }
-    if (pid > 0) {
-        if (!dead) {
-            StoreSeq(control->runner_state, static_cast<std::uint32_t>(NCE_RUNNER_FAILED));
-            FutexWake(&control->hand.command);
-            kill(pid, SIGKILL);
-        }
-        int status = 0;
-        waitpid(pid, &status, 0);
+    {
+        std::scoped_lock lock{process_mutex};
+        StopRunnerLocked();
     }
     munmap(control, NCE_CONTROL_SIZE);
 }
 
+bool Host::ReapLocked(bool wait) {
+    if (pid <= 0) {
+        return true;
+    }
+    int status = 0;
+    pid_t result;
+    do {
+        result = waitpid(pid, &status, wait ? 0 : WNOHANG);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0) {
+        return false;
+    }
+    if (result < 0 && errno != ECHILD) {
+        // Do not signal an unverified PID or treat the guest registers as final.
+        dead.store(true, std::memory_order_release);
+        return true;
+    }
+    exit_status = status;
+    pid = -1;
+    dead.store(true, std::memory_order_release);
+    return true;
+}
+
+void Host::StopRunnerLocked() {
+    if (pid <= 0) {
+        return;
+    }
+    // Check child ownership after opening the stable handle. Older kernels rely on
+    // this host being the sole reaper and holding process_mutex through waitpid.
+#if defined(CITRA_LINUX_NCE) && defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+    const int fd = static_cast<int>(syscall(SYS_pidfd_open, pid, 0));
+    if (fd >= 0) {
+        if (ReapLocked(false)) {
+            close(fd);
+            return;
+        }
+        const long sent = syscall(SYS_pidfd_send_signal, fd, SIGKILL, nullptr, 0);
+        close(fd);
+        if (sent == 0) {
+            ReapLocked(true);
+            return;
+        }
+    }
+#endif
+    if (!ReapLocked(false)) {
+        kill(pid, SIGKILL);
+        ReapLocked(true);
+    }
+}
+
 void Host::EndRunnerForTest() {
-    if (pid > 0 && !dead) {
+    std::scoped_lock lock{process_mutex};
+    if (pid > 0) {
         kill(pid, SIGKILL);
     }
 }
@@ -311,29 +357,51 @@ std::string Host::Message() const {
     return std::string(text, strnlen(text, sizeof(control->message)));
 }
 
-bool Host::Alive() {
-    if (dead) {
+bool Host::ContinueWaiting() {
+#ifdef CITRA_LINUX_NCE
+    // Only reached after the existing no-progress wait. The GUI never dereferences
+    // a session or signals a PID, and a slow runner may run indefinitely otherwise.
+    if (StopRequested()) {
+        std::scoped_lock lock{process_mutex};
+        StopRunnerLocked();
         return false;
     }
-    if (Load(control->runner_state) == NCE_RUNNER_FAILED) {
-        dead = true;
-        return false;
-    }
-    int status = 0;
-    const pid_t r = waitpid(pid, &status, WNOHANG);
-    if (r == pid || (r < 0 && errno == ECHILD && kill(pid, 0) != 0)) {
-        dead = true;
-        if (r == pid) {
-            exit_status = status;
-            pid = -1;
-        }
-        return false;
-    }
-    return true;
+#endif
+    return Alive();
 }
+
+bool Host::Alive() {
+    std::scoped_lock lock{process_mutex};
+    if (dead || Load(control->runner_state) == NCE_RUNNER_FAILED) {
+        // Even a runner reporting failure may still have a thread in guest code.
+        StopRunnerLocked();
+        return false;
+    }
+    return !ReapLocked(false);
+}
+
+#ifdef CITRA_LINUX_NCE
+bool Host::GuestStateLost(std::uint32_t command) {
+    std::scoped_lock lock{process_mutex};
+    // Only trust these counters after the child can no longer enter or publish a stop.
+    if (pid > 0) {
+        return true;
+    }
+    std::uint32_t resumes = 0;
+    for (std::uint32_t index = 0; index < control->num_cores; ++index) {
+        resumes += Load(control->cores[index].resumes);
+    }
+    // The runner increments one core's counter just before entering the guest for a command.
+    // If only the previous commands got that far, the current command left the guest intact.
+    return resumes != command - 1u;
+}
+#endif
 
 void Host::Queue(const NceOp& op) {
     std::scoped_lock lock{ops_mutex};
+    if (dead) {
+        return;
+    }
     pending.push_back(op);
     has_pending.store(true, std::memory_order_release);
     // The program may be running: it sees the change now, as the emulator's own code would
@@ -393,6 +461,9 @@ void Host::CatchFpscrWrite(std::uint32_t address, std::uint32_t was) {
 
 void Host::Reset() {
     std::scoped_lock lock{ops_mutex};
+    if (dead) {
+        return;
+    }
     pending.clear();
     pending.push_back(NceOp{NCE_OP_RESET, 0, 0, 0, 0});
     has_pending.store(true, std::memory_order_release);
@@ -411,13 +482,16 @@ bool Host::Flush() {
 }
 
 bool Host::FlushLocked() {
-    has_pending.store(false, std::memory_order_release);
     if (pending.empty()) {
         return !dead;
     }
-    if (!Alive()) {
+    const auto finish = [this](bool ok) {
         pending.clear();
-        return false;
+        has_pending.store(false, std::memory_order_release);
+        return ok;
+    };
+    if (!Alive()) {
+        return finish(false);
     }
     const std::uint32_t failed_before = control->ops_failed;
     const std::uint64_t flush_start = Counter();
@@ -437,20 +511,32 @@ bool Host::FlushLocked() {
                 RestWhile(&control->ops_done, request - 1);
                 continue;
             }
-            FutexWait(&control->ops_done, Load(control->ops_done), 20'000'000);
-            if (Load(control->ops_done) != request && !Alive()) {
-                pending.clear();
-                return false;
+            FutexWait(&control->ops_done, request - 1, 20'000'000);
+            if (Load(control->ops_done) != request && !ContinueWaiting()) {
+                return finish(false);
             }
         }
+#ifdef CITRA_LINUX_NCE
+        if (control->ops_failed != failed_before) {
+            // Queue and Reset can flush without a caller to handle a failure. Retire the
+            // whole mirror before releasing the batch, even for an older runner that
+            // acknowledges a failed request and continues serving commands.
+            std::scoped_lock lock{process_mutex};
+            StopRunnerLocked();
+            return finish(false);
+        }
+#endif
         done += count;
     }
-    pending.clear();
     count_flush_time.fetch_add(Counter() - flush_start, std::memory_order_relaxed);
-    return control->ops_failed == failed_before;
+    return finish(control->ops_failed == failed_before);
 }
 
 void Host::SendPreempt(std::uint32_t command) {
+    std::scoped_lock lock{process_mutex};
+    if (pid <= 0 || dead) {
+        return;
+    }
     NceHandover& hand = control->hand;
     StoreSeq(hand.preempt_command, command);
     syscall(SYS_tgkill, pid, static_cast<pid_t>(hand.thread_id), SIGUSR2);
@@ -506,6 +592,9 @@ Stop Host::Run(std::uint32_t index, std::uint64_t budget_ns, const Answers& answ
     Stop stop;
     if (dead) {
         stop.dead = true;
+#ifdef CITRA_LINUX_NCE
+        stop.guest_state_lost = lost_guest_state;
+#endif
         return stop;
     }
     NceHandover& hand = control->hand;
@@ -526,23 +615,35 @@ Stop Host::Run(std::uint32_t index, std::uint64_t budget_ns, const Answers& answ
     hand.ticks_per_count_q16 = static_cast<std::uint32_t>(answers.ticks_per_count * 65536.0);
     hand.ticks_per_cycle_q16 = static_cast<std::uint32_t>(answers.ticks_per_cycle * 65536.0);
     hand.stop_overhead_counts = answers.stop_overhead_counts;
-    running_core.store(index, std::memory_order_seq_cst);
-    // A change another thread queued just before it could see the run
-    if (has_pending.load(std::memory_order_seq_cst)) [[unlikely]] {
-        Flush();
-    }
-
-    // The run is watched without resting, and the rounds of the watch are the clock both sides
-    // time the run by (NceHandover::clock): the host's timer is not read, which on some hosts
-    // the kernel does at a fifth of a microsecond a read. How long a round is, is known from
-    // timing one run in 64 (where that is long enough to say), and a watch of nothing otherwise.
+    // The watch rounds are the clock both sides time a run by. Read the host timer
+    // only once every 64 runs to calibrate them.
     const std::uint64_t base = clock;
     hand.command_at = base;
     __atomic_store_n(&hand.clock, base, __ATOMIC_RELAXED);
     hand.core = index;
     const bool timed = (++runs & 63u) == 0;
+#ifdef CITRA_LINUX_NCE
+    // Exclude automatic flushes only until the command is published. The mapping
+    // thread must remain able to update the mirror while the guest runs.
+    std::uint64_t timed_from;
+    {
+        std::scoped_lock lock{ops_mutex};
+        if (dead || (!pending.empty() && !FlushLocked())) [[unlikely]] {
+            stop.dead = true;
+            return stop;
+        }
+        running_core.store(index, std::memory_order_release);
+        timed_from = timed ? Counter() : 0;
+        StoreSeq(hand.command, command);
+    }
+#else
+    running_core.store(index, std::memory_order_seq_cst);
+    if (has_pending.load(std::memory_order_seq_cst)) [[unlikely]] {
+        Flush();
+    }
     const std::uint64_t timed_from = timed ? Counter() : 0;
     StoreSeq(hand.command, command);
+#endif
     // The runner may be at rest, waiting for an event (wait_command in runner.c): one is sent
     SendEvent();
     if (Load(hand.runner_waiting)) {
@@ -567,8 +668,15 @@ Stop Host::Run(std::uint32_t index, std::uint64_t budget_ns, const Answers& answ
         next_signal = spins + again;
         if (spins >= next_alive) {
             next_alive = spins + rounds(20'000'000);
-            if (!Alive()) {
+            if (!ContinueWaiting()) {
+#ifdef CITRA_LINUX_NCE
+                // The runner could have published its stop after Watch's last status read.
+                stop.dead = Load(hand.status) != command;
+                lost_guest_state = stop.dead && GuestStateLost(command);
+                stop.guest_state_lost = lost_guest_state;
+#else
                 stop.dead = true;
+#endif
                 break;
             }
         }

@@ -11,6 +11,10 @@
     .global _start
     .type _start, %function
 _start:
+#ifdef CITRA_LINUX_NCE
+    ldr r0, [sp]            @ argc
+    add r1, sp, #4          @ argv
+#endif
     @ The kernel's stack, aligned to eight for the C code
     bic sp, sp, #7
     bl nce_main

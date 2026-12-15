@@ -109,11 +109,13 @@ constexpr std::size_t HOST_VIEW_SMALL_GUARD = 16 * 1024 * 1024;
 
 /// Whether the recompiled code is to reach the emulated memory through views of it: the
 /// host's own address translation in place of a lookup for every access (measured on an
-/// Adreno 650 device: 8.5% to 11% fewer cycles of the emulation thread). The way it is done
-/// where it has run, Android on arm64; elsewhere not until it has been tried there.
+/// Adreno 650 device: 8.5% to 11% fewer cycles of the emulation thread). Linux enables these
+/// views for native code execution sessions.
 bool WantsHostMmu() {
 #if defined(__ANDROID__) && defined(__aarch64__)
     return true;
+#elif defined(CITRA_LINUX_NCE)
+    return Core::NCE::NativeExecutionWanted();
 #else
     return false;
 #endif
@@ -1346,6 +1348,10 @@ std::span<u8> MemorySystem::GetHostPool() const {
         return {};
     }
     return {impl->backing->Data(), impl->backing->Size()};
+}
+
+std::span<u8> MemorySystem::GetHostPoolForGpu() const {
+    return WantsSharedGpuMemory() ? GetHostPool() : std::span<u8>{};
 }
 
 int MemorySystem::GetHostPoolDescriptor() const {

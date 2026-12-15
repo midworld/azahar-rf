@@ -306,6 +306,10 @@ target_link_libraries(citra_qt PUBLIC Boost::boost Qt6::Widgets)
 target_link_libraries(citra_qt PRIVATE nihstro-headers Qt6::Multimedia Qt6::Concurrent)
 target_link_libraries(citra_qt PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 
+if (ENABLE_LINUX_NCE)
+    target_compile_definitions(citra_qt PRIVATE CITRA_LINUX_NCE=1)
+endif()
+
 if (MINGW)
     target_link_libraries(citra_qt PRIVATE dwmapi)
 endif()

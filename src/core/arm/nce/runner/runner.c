@@ -54,6 +54,7 @@ typedef uint64_t u64;
 #define NR_gettid 224
 #define NR_futex 240
 #define NR_sched_setaffinity 241
+#define NR_sched_getaffinity 242
 #define NR_exit_group 248
 #define NR_tgkill 268
 #define NR_ARM_cacheflush 0x0f0002
@@ -195,6 +196,10 @@ static u32 runner_pid;
 #define PI_MAPPED 0x80000000u
 #define PI_WRITABLE 0x40000000u
 #define PI_PRIVATE 0x20000000u
+#ifdef CITRA_LINUX_NCE
+// Cleared by mark_pages on a fresh binding, independently of the backing offset.
+#define PI_PATCHES_CURRENT 0x10000000u
+#endif
 #define PI_BACKING_PAGE 0x000FFFFFu
 /// (An entry for every page of the 32-bit address space, though only the emulated one's are
 /// ever set: an access's stub looks its page up by whatever address the program has)
@@ -757,7 +762,7 @@ static void unprivatize(u32 page);
 /// Makes a mapped page the runner's own copy, executable, with every word known to be replaced on
 /// it replaced. The copy is made beside and moved into place at one go: the program may be
 /// running on the page (the emulator sends replacements at any time). Under the map lock.
-static int privatize(u32 page) {
+static int privatize(u32 page, u32 requested_site) {
     const u32 info = page_info[page];
     if (info & PI_PRIVATE) {
         return 1;
@@ -772,6 +777,15 @@ static int privatize(u32 page) {
     memcpy(copy, (const void*)base, NCE_PAGE_SIZE);
     for (u32 i = 0; i < SITE_SLOTS; i++) {
         if (sites[i].site != 0 && sites[i].site / NCE_PAGE_SIZE == page) {
+#ifdef CITRA_LINUX_NCE
+            // Retire the old page's patches on this already necessary walk. Keep the
+            // hash chain and reusable stub addresses intact. Only the new request
+            // is known to belong to this mapping, even if other words still match.
+            if (!(info & PI_PATCHES_CURRENT) && sites[i].site != requested_site) {
+                sites[i].word = sites[i].orig;
+                continue;
+            }
+#endif
             u32* const word = copy + (sites[i].site % NCE_PAGE_SIZE) / 4;
             if (*word == sites[i].orig) {
                 *word = sites[i].word;
@@ -786,7 +800,11 @@ static int privatize(u32 page) {
         return 0;
     }
     sys3(NR_ARM_cacheflush, base, base + NCE_PAGE_SIZE, 0);
+#ifdef CITRA_LINUX_NCE
+    page_info[page] = info | PI_PRIVATE | PI_PATCHES_CURRENT;
+#else
     page_info[page] = info | PI_PRIVATE;
+#endif
     return 1;
 }
 
@@ -811,7 +829,7 @@ static int replace_word(u32 site, u32 orig, u32 word, u32 stub) {
     }
     if (!(page_info[page] & PI_PRIVATE)) {
         // (replaces every known word of the page, this one with them)
-        return privatize(page) && *(const volatile u32*)site == word;
+        return privatize(page, site) && *(const volatile u32*)site == word;
     }
     const u32 now = *(const volatile u32*)site;
     if (now == word) {
@@ -2006,10 +2024,12 @@ static void core_main(u32 index) {
     if (sys2(NR_sigaltstack, &ss, 0) != 0) {
         fail("nce: no signal stack", index);
     }
+#ifdef __ANDROID__
     if (ctl->cpu_mask != 0) {
         u32 mask[2] = {ctl->cpu_mask, 0};
         sys3(NR_sched_setaffinity, 0, sizeof(mask), mask);
     }
+#endif
     if (ctl->thread_nice != 0) {
         // (this thread only; refused where the system does not allow it, and then as it was)
         sys3(NR_setpriority, PRIO_PROCESS, 0, ctl->thread_nice);
@@ -2080,8 +2100,12 @@ static void unprivatize(u32 page) {
         return;
     }
     const u32 prot = PROT_READ | PROT_EXEC | ((info & PI_WRITABLE) ? PROT_WRITE : 0u);
-    sys6(NR_mmap2, (long)(page * NCE_PAGE_SIZE), NCE_PAGE_SIZE, (long)prot, MAP_SHARED | MAP_FIXED,
-         backing_fd, (long)(info & PI_BACKING_PAGE));
+    const u32 address = page * NCE_PAGE_SIZE;
+    const long mapped = sys6(NR_mmap2, (long)address, NCE_PAGE_SIZE, (long)prot,
+                             MAP_SHARED | MAP_FIXED, backing_fd, (long)(info & PI_BACKING_PAGE));
+    if ((u32)mapped != address) {
+        fail("nce: cannot restore shared page", address);
+    }
     page_info[page] = info & ~PI_PRIVATE;
 }
 
@@ -2112,8 +2136,11 @@ static int apply_op(const struct NceOp* op) {
         if (len > NCE_GUEST_TOP - address) {
             len = NCE_GUEST_TOP - address;
         }
-        sys6(NR_mmap2, (long)address, (long)len, PROT_NONE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+        const long m = sys6(NR_mmap2, (long)address, (long)len, PROT_NONE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+        if ((u32)m != address) {
+            return -1;
+        }
         mark_pages(address, len, 0, 0);
         return 0;
     }
@@ -2123,16 +2150,31 @@ static int apply_op(const struct NceOp* op) {
         const u32 end = address + length < NCE_GUEST_TOP ? address + length : NCE_GUEST_TOP;
         for (u32 page = address / NCE_PAGE_SIZE; page * NCE_PAGE_SIZE < end; page++) {
             unprivatize(page);
+#ifdef CITRA_LINUX_NCE
+            // Replacements following invalidation are rescanned from the new code.
+            page_info[page] &= ~PI_PATCHES_CURRENT;
+#endif
         }
         cache_flush(address, length);
         return 0;
     }
     case NCE_OP_RESET:
-        sys6(NR_mmap2, NCE_GUEST_BOTTOM, NCE_GUEST_TOP - NCE_GUEST_BOTTOM, PROT_NONE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
+        if (sys6(NR_mmap2, NCE_GUEST_BOTTOM, NCE_GUEST_TOP - NCE_GUEST_BOTTOM, PROT_NONE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0) !=
+            NCE_GUEST_BOTTOM) {
+            return -1;
+        }
         memset(page_info, 0, (NCE_GUEST_TOP / NCE_PAGE_SIZE) * sizeof(page_info[0]));
+#ifdef CITRA_LINUX_NCE
+        // A different process may use the same address and word as literal data.
+        // Reset runs between guest commands, so no guest can still be inside a stub.
+        memset(sites, 0, sizeof(sites));
+        next_stub = NCE_STUB_BASE;
+        next_trap = NCE_STUB_END;
+#else
         // (What is known of replaced words stays: each is only put back where the word it
         // replaced still is, and a supervisor call keeps its stub)
+#endif
         return 0;
     case NCE_OP_REPLACE:
         // The emulator found an instruction this host only runs by way of its kernel, and what
@@ -2275,7 +2317,23 @@ static void probe_fpscr(void) {
     }
 }
 
+#ifdef CITRA_LINUX_NCE
+void nce_main(int argc, const char* const* argv) {
+    // Answer the settings dialog before touching any game memory or session descriptors.
+    if (argc == 2) {
+        static const char probe[] = "--probe";
+        for (size_t i = 0; i < sizeof(probe); ++i) {
+            if (argv[1][i] != probe[i]) {
+                sys1(NR_exit_group, 1);
+            }
+        }
+        const u32 reply[] = {NCE_MAGIC, NCE_VERSION};
+        sys3(NR_write, 1, reply, sizeof(reply));
+        return;
+    }
+#else
 void nce_main(void) {
+#endif
     runner_pid = (u32)sys0(NR_getpid);
     // Gone with the emulator
     sys2(NR_prctl, PR_SET_PDEATHSIG, SIGKILL);
@@ -2308,10 +2366,28 @@ void nce_main(void) {
     // All of the runner's threads on the processors the emulator chose for it (where only some of
     // the host's run 32-bit code, those that do): this one, which serves the emulator's changes of
     // the address space, and the threads made from it, which take it over
+#ifdef __ANDROID__
     if (ctl->cpu_mask != 0) {
         u32 mask[2] = {ctl->cpu_mask, 0};
         sys3(NR_sched_setaffinity, 0, sizeof(mask), mask);
     }
+#else
+    // Check the inherited mask again after exec. The guest thread inherits this thread's
+    // verified affinity at clone, so it must not independently widen it later.
+    if (ctl->cpu_mask != 0) {
+        u32 mask[32] = {0};
+        if (sys3(NR_sched_getaffinity, 0, sizeof(mask), mask) < 0 ||
+            (mask[0] & ctl->cpu_mask) != ctl->cpu_mask) {
+            fail("nce: CPU mask outside inherited affinity", ctl->cpu_mask);
+        }
+        memset(mask, 0, sizeof(mask));
+        mask[0] = ctl->cpu_mask;
+        if (sys3(NR_sched_setaffinity, 0, sizeof(mask), mask) != 0 ||
+            sys3(NR_sched_getaffinity, 0, sizeof(mask), mask) < 0 || mask[0] != ctl->cpu_mask) {
+            fail("nce: cannot apply CPU mask", ctl->cpu_mask);
+        }
+    }
+#endif
     // Descriptors the emulator had open come along with the start: only the two stay
     for (int fd = 0; fd < 1024; fd++) {
         if (fd != NCE_FD_CONTROL && fd != NCE_FD_BACKING && fd != 2) {
@@ -2402,7 +2478,14 @@ void nce_main(void) {
         lock_map();
         for (u32 i = 0; i < count; i++) {
             if (apply_op(&ctl->ops[i]) != 0) {
+#ifdef __ANDROID__
                 failed++;
+#else
+                // A guest thread can be running. Don't serve another request with a stale
+                // address space, even if the host hasn't yet noticed the failed operation.
+                ctl->ops_failed++;
+                fail("nce: address space operation failed", ctl->ops[i].type);
+#endif
             }
         }
         unlock_map();

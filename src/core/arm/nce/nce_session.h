@@ -4,8 +4,11 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
+#include <utility>
+#include <vector>
 #include "common/common_types.h"
 #include "core/arm/nce/nce_host.h"
 #include "core/memory.h"
@@ -29,9 +32,37 @@ public:
         return *host;
     }
 
+#ifdef CITRA_LINUX_NCE
+    enum class Mapping { Current, Changed, NoView };
+
+    /// Only the emulation thread selects the shared mirror, just before native execution.
+    /// HostView is fixed at page table construction. Never lock or remap a matching table.
+    [[nodiscard]] Mapping PrepareRun(const std::shared_ptr<Memory::PageTable>& table) {
+        if (table && attached == table) {
+            return Mapping::Current;
+        }
+        if (!table || !table->pointers.HostView()) {
+            if (attached) {
+                Attach(nullptr);
+            }
+            return Mapping::NoView;
+        }
+        Attach(table);
+        return Mapping::Changed;
+    }
+
+    /// Broadcasts can come from a different core or thread. Only the executing core
+    /// may inspect code and patch the runner's current address space.
+    void QueueInvalidation(u32 address, u32 length);
+    bool HasInvalidations() const {
+        return invalidations_pending.load(std::memory_order_acquire);
+    }
+    std::vector<std::pair<u32, u32>> TakeInvalidations();
+#else
     /// The runner's address space follows this page table from now on. Cheap if it already
     /// does.
     void Attach(const std::shared_ptr<Memory::PageTable>& page_table);
+#endif
 
     /// The code of the running process may have changed: what the runner's processor holds of it
     /// is dropped
@@ -55,6 +86,11 @@ private:
     std::unique_ptr<Host> host;
     std::shared_ptr<Memory::PageTable> attached;
     std::mutex attach_mutex;
+#ifdef CITRA_LINUX_NCE
+    void Attach(const std::shared_ptr<Memory::PageTable>& page_table);
+    std::atomic_bool invalidations_pending{false};
+    std::vector<std::pair<u32, u32>> invalidations;
+#endif
     /// The copy of the kernel's two pages in the host pool, and where it is there
     u8* kernel_pages = nullptr;
     std::size_t kernel_pages_offset = 0;

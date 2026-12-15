@@ -586,13 +586,12 @@ if ("x86_64" IN_LIST ARCHITECTURE OR "arm64" IN_LIST ARCHITECTURE)
 endif()
 
 # Native code execution: what decides whether it is wanted is everywhere (memory.cpp asks it);
-# the rest only where it runs, Android on arm64, whose app also carries the runner (a 32-bit
-# program built by the Android build, see src/android/app/build.gradle.kts)
+# the rest only where the app carries the 32-bit ARM runner.
 target_sources(citra_core PRIVATE
     arm/nce/nce_support.cpp
     arm/nce/nce_support.h
 )
-if (ANDROID AND "arm64" IN_LIST ARCHITECTURE)
+if ("arm64" IN_LIST ARCHITECTURE AND (ANDROID OR ENABLE_LINUX_NCE))
     target_compile_definitions(citra_core PRIVATE CITRA_NCE=1)
     target_sources(citra_core PRIVATE
         arm/nce/arm_nce.cpp
@@ -603,6 +602,10 @@ if (ANDROID AND "arm64" IN_LIST ARCHITECTURE)
         arm/nce/nce_session.h
         arm/nce/nce_shared.h
     )
+endif()
+if (ENABLE_LINUX_NCE)
+    target_compile_definitions(citra_core PRIVATE CITRA_LINUX_NCE=1)
+    add_dependencies(citra_core citra_linux_nce_runner)
 endif()
 
 # FastInterp's dispatch loop requires GCC/Clang computed goto; MSVC builds

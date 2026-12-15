@@ -617,10 +617,12 @@ void ARM_Native::Run() {
             ReportCounts(now);
         }
     });
+#ifndef CITRA_LINUX_NCE
     if (code_changed) {
         code_changed = false;
         InvalidateProcessCode();
     }
+#endif
     u32 faults_this_slice = 0;
     // What the last stop of this Run was, for the counts: none yet, a slice's end, a supervisor
     // call, a fault
@@ -647,6 +649,38 @@ void ARM_Native::Run() {
             }
             break;
         }
+#ifdef CITRA_LINUX_NCE
+        // A supervisor call may have switched processes since the last handover.
+        // Invalidation reads through MemorySystem, so it must see the same table too.
+        const auto& running_process = kernel.GetCurrentProcess();
+        if (!current_page_table || !running_process ||
+            running_process->vm_manager.page_table != current_page_table ||
+            !memory.IsCurrentPageTable(current_page_table)) [[unlikely]] {
+            LOG_ERROR(Core_ARM11, "Native execution on core {} has no matching page table", GetID());
+            system.SetStatus(Core::System::ResultStatus::ErrorNativeExecution);
+            return;
+        }
+        const auto mapping = session.PrepareRun(current_page_table);
+        if (mapping == NCE::Session::Mapping::NoView) [[unlikely]] {
+            RunWithJit();
+            break;
+        }
+        if (mapping == NCE::Session::Mapping::Changed || code_changed) [[unlikely]] {
+            code_changed = false;
+            InvalidateProcessCode();
+        }
+        if (session.HasInvalidations()) [[unlikely]] {
+            const auto ranges = session.TakeInvalidations();
+            if (ranges.size() == NCE_MAX_OPS) {
+                InvalidateProcessCode();
+            } else {
+                for (const auto& [address, length] : ranges) {
+                    session.InvalidateCode(address, length);
+                    ReplaceSlowInstructions(address, length);
+                }
+            }
+        }
+#endif
         const u64 prepare_start = timing ? Now() : 0;
         // Emulated ticks for the time the program runs, at the speed its processor has now. (The
         // timer counts them at the emulated processor's clock, a third each where a title has
@@ -661,6 +695,12 @@ void ARM_Native::Run() {
                              (now_ticks_per_ns * timer.GetClockScale())),
             min_native_ns);
         if (!host.Flush()) [[unlikely]] {
+#ifdef CITRA_LINUX_NCE
+            if (host.StopRequested()) {
+                system.SetStatus(Core::System::ResultStatus::ShutdownRequested);
+                return;
+            }
+#endif
             GiveUp("the runner refused a change of the address space");
             jit->Run();
             return;
@@ -674,6 +714,21 @@ void ARM_Native::Run() {
         }
         const NCE::Stop stop = host.Run(GetID(), budget_ns, answers);
         if (stop.dead) [[unlikely]] {
+#ifdef CITRA_LINUX_NCE
+            if (host.StopRequested()) {
+                system.SetStatus(Core::System::ResultStatus::ShutdownRequested);
+                return;
+            }
+            if (stop.guest_state_lost) {
+                // Guest writes to shared memory can outlive a run whose final registers were
+                // never published. Resuming that slice with the JIT can corrupt guest state.
+                LOG_ERROR(Core_ARM11,
+                          "The native execution runner ended during a CPU slice. Stopping the "
+                          "game. Start it with native execution disabled to use the JIT.");
+                system.SetStatus(Core::System::ResultStatus::ErrorNativeExecution);
+                return;
+            }
+#endif
             GiveUp("the runner ended");
             jit->Run();
             return;
@@ -1164,10 +1219,14 @@ void ARM_Native::ClearInstructionCache() {
 
 void ARM_Native::InvalidateCacheRange(u32 start_address, std::size_t length) {
     jit->InvalidateCacheRange(start_address, length);
+#ifdef CITRA_LINUX_NCE
+    session.QueueInvalidation(start_address, static_cast<u32>(length));
+#else
     if (native) {
         session.InvalidateCode(start_address, static_cast<u32>(length));
         ReplaceSlowInstructions(start_address, static_cast<u32>(length));
     }
+#endif
 }
 
 void ARM_Native::ClearExclusiveState() {
@@ -1190,10 +1249,12 @@ void ARM_Native::SetPageTable(const std::shared_ptr<Memory::PageTable>& page_tab
         // (The JIT keeps registers per table: it is handed them anew whenever it takes over)
         jit->SetPageTable(page_table);
     }
+#ifndef CITRA_LINUX_NCE
     if (native) {
         session.Attach(page_table);
         code_changed = true;
     }
+#endif
 }
 
 } // namespace Core

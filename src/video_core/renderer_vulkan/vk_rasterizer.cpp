@@ -54,11 +54,6 @@ constexpr vk::BufferUsageFlags BUFFER_USAGE =
 /// How many states of draws are kept (DrawSite), each in the one slot its hash comes to.
 constexpr u32 DRAW_SITE_BITS = DrawSite::SITE_BITS;
 
-/// The emulated memory for the host GPU to use where it is
-[[nodiscard]] std::span<u8> PoolForGpu(Memory::MemorySystem& memory) {
-    return memory.GetHostPool();
-}
-
 [[nodiscard]] u64 TextureBufferSize(const Instance& instance) {
     // Use the smallest texel size from the texel views
     // which corresponds to eR32G32Sfloat
@@ -86,7 +81,7 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
                      TextureBufferSize(instance)},
       texture_lf_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformTexelBuffer,
                         TextureBufferSize(instance)},
-      guest_memory{instance, PoolForGpu(memory)},
+      guest_memory{instance, memory.GetHostPoolForGpu()},
       in_place_data{
           [this](PAddr addr, u32 size, bool watch) {
               this->memory.RasterizerMarkRegionWatched(addr, size, watch);

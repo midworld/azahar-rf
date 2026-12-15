@@ -9,13 +9,18 @@
 #include "common/settings.h"
 #include "common/trace_markers.h"
 
-#if defined(__ANDROID__) && defined(__aarch64__)
+#if (defined(__ANDROID__) && defined(__aarch64__)) || defined(CITRA_LINUX_NCE)
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <unistd.h>
+#ifdef __ANDROID__
 #include <dlfcn.h>
 #include <sys/system_properties.h>
-#include <unistd.h>
+#else
+#include <filesystem>
+#include <sched.h>
+#endif
 #define CITRA_NCE_HOST 1
 #endif
 
@@ -25,10 +30,12 @@ namespace Core::NCE {
 
 namespace {
 
+#ifdef __ANDROID__
 bool HostRuns32BitCode() {
     char value[PROP_VALUE_MAX]{};
     return __system_property_get("ro.product.cpu.abilist32", value) > 0 && value[0] != '\0';
 }
+#endif
 
 /// The host's processors, a bit each (as many as the system has, up to 32)
 unsigned AllCores() {
@@ -89,10 +96,27 @@ unsigned Aarch32CoreMask() {
         std::fclose(file);
         return read ? ParseCoreList(text) & AllCores() : 0u;
     }();
+#ifdef CITRA_LINUX_NCE
+    // The kernel's capability list is global, but a launcher may restrict only this thread.
+    // Recheck at each launch, including after loading a state on another thread.
+    cpu_set_t allowed{};
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        return 0;
+    }
+    unsigned eligible = 0;
+    for (unsigned cpu = 0; cpu < 32; ++cpu) {
+        if (CPU_ISSET(cpu, &allowed)) {
+            eligible |= 1u << cpu;
+        }
+    }
+    return mask & eligible;
+#else
     return mask;
+#endif
 }
 
 std::string RunnerPath() {
+#ifdef __ANDROID__
     Dl_info info{};
     if (dladdr(reinterpret_cast<const void*>(&RunnerPath), &info) == 0 ||
         info.dli_fname == nullptr) {
@@ -105,6 +129,22 @@ std::string RunnerPath() {
         return {};
     }
     return path.substr(0, slash) + "/libnce_runner.so";
+#else
+    if (sysconf(_SC_PAGESIZE) != 4096 || Aarch32CoreMask() == 0) {
+        return {};
+    }
+    std::error_code error;
+    const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
+    if (error) {
+        return {};
+    }
+    const auto path = std::filesystem::canonical(
+        executable.parent_path() / "../libexec/azahar/azahar-nce-runner", error);
+    if (error || !std::filesystem::is_regular_file(path, error) || access(path.c_str(), X_OK) != 0) {
+        return {};
+    }
+    return path.string();
+#endif
 }
 
 bool NativeExecutionWanted() {
@@ -113,6 +153,7 @@ bool NativeExecutionWanted() {
         (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::NoNativeExecution) != 0) {
         return false;
     }
+#ifdef __ANDROID__
     static const bool possible = [] {
         if (!HostRuns32BitCode() || Aarch32CoreMask() == 0) {
             return false;
@@ -121,6 +162,10 @@ bool NativeExecutionWanted() {
         return !path.empty() && access(path.c_str(), X_OK) == 0;
     }();
     return possible;
+#else
+    // On Linux the exec result from Host::Start decides whether the kernel supports AArch32.
+    return !RunnerPath().empty();
+#endif
 }
 
 namespace {
@@ -150,10 +195,15 @@ std::vector<long> MaxFrequencies() {
 } // Anonymous namespace
 
 unsigned RunnerCoreMask() {
-    const unsigned all = AllCores();
     const unsigned able = Aarch32CoreMask();
+#ifdef CITRA_LINUX_NCE
+    // An empty set means the runner must not start, never "allow every CPU".
+    const unsigned fallback = able;
+#else
+    const unsigned all = AllCores();
     // Where only some can run 32-bit code, the runner is held to those whatever else is known
     const unsigned fallback = (able & all) == all ? 0u : able;
+#endif
     const std::vector<long> max_freqs = MaxFrequencies();
     long slowest = 0;
     for (std::size_t cpu = 0; cpu < max_freqs.size() && cpu < 32; cpu++) {
@@ -173,7 +223,7 @@ unsigned RunnerCoreMask() {
 }
 
 long Tunable(const char* name, long fallback) {
-#ifdef CITRA_ENABLE_TRACE_MARKERS
+#if defined(__ANDROID__) && defined(CITRA_ENABLE_TRACE_MARKERS)
     char value[PROP_VALUE_MAX]{};
     const std::string property = std::string("debug.azahar.nce_") + name;
     if (__system_property_get(property.c_str(), value) > 0 && value[0] != '\0') {
