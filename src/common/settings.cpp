@@ -253,6 +253,7 @@ void RestoreGlobalState(bool is_powered_on) {
     values.delay_game_render_thread_us.SetGlobal(true);
     values.simulate_3ds_gpu_timings.SetGlobal(true);
     values.layout_option.SetGlobal(true);
+    values.aspect_ratio.SetGlobal(true);
     values.portrait_layout_option.SetGlobal(true);
     values.secondary_display_layout.SetGlobal(true);
     values.layouts_to_cycle.SetGlobal(true);

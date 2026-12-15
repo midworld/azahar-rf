@@ -542,6 +542,7 @@ void QtConfig::ReadDebuggingValues() {
     Settings::values.record_frame_times =
         qt_config->value(Settings::QKeys::record_frame_times, false).toBool();
     ReadBasicSetting(Settings::values.use_gdbstub);
+    ReadBasicSetting(Settings::values.game_card_read_timing);
     ReadBasicSetting(Settings::values.gdbstub_port);
     ReadBasicSetting(Settings::values.renderer_debug);
     ReadBasicSetting(Settings::values.pica_debugging);
@@ -572,6 +573,7 @@ void QtConfig::ReadLayoutValues() {
     ReadGlobalSetting(Settings::values.anaglyph_shader_name);
     ReadGlobalSetting(Settings::values.shader_preset);
     ReadGlobalSetting(Settings::values.layout_option);
+    ReadGlobalSetting(Settings::values.aspect_ratio);
 #ifdef ENABLE_VULKAN
     ReadGlobalSetting(Settings::values.wide_top_screen);
 #endif
@@ -1154,6 +1156,7 @@ void QtConfig::SaveDebuggingValues() {
     // Intentionally not using the QT default setting as this is intended to be changed in the ini
     qt_config->setValue(Settings::QKeys::record_frame_times, Settings::values.record_frame_times);
     WriteBasicSetting(Settings::values.use_gdbstub);
+    WriteBasicSetting(Settings::values.game_card_read_timing);
     WriteBasicSetting(Settings::values.gdbstub_port);
     WriteBasicSetting(Settings::values.renderer_debug);
     WriteBasicSetting(Settings::values.pica_debugging);
@@ -1183,6 +1186,7 @@ void QtConfig::SaveLayoutValues() {
     WriteGlobalSetting(Settings::values.anaglyph_shader_name);
     WriteGlobalSetting(Settings::values.shader_preset);
     WriteGlobalSetting(Settings::values.layout_option);
+    WriteGlobalSetting(Settings::values.aspect_ratio);
 #ifdef ENABLE_VULKAN
     WriteGlobalSetting(Settings::values.wide_top_screen);
 #endif

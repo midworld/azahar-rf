@@ -169,7 +169,6 @@ FramebufferLayout SingleFrameLayout(u32 width, u32 height, bool swapped, bool up
     switch (aspect_ratio_setting) {
     case Settings::AspectRatio::Default:
         // this is the only one where we allow integer scaling to apply
-        // also the only option on desktop
         if (wide && !Settings::values.use_integer_scaling.GetValue()) {
             // (To the pixel: 240 lines have no whole width in 16:9)
             top_screen = MaxRectangle(
@@ -381,7 +380,8 @@ static bool ShowsBottomScreen(bool is_secondary) {
 }
 
 FramebufferLayout SeparateWindowsLayout(u32 width, u32 height, bool is_secondary, bool upright) {
-    return SingleFrameLayout(width, height, ShowsBottomScreen(is_secondary), upright);
+    const bool bottom = ShowsBottomScreen(is_secondary);
+    return SingleFrameLayout(width, height, bottom, upright, bottom);
 }
 
 FramebufferLayout AndroidSecondaryLayout(u32 width, u32 height) {

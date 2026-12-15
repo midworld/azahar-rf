@@ -75,4 +75,31 @@ TEST_CASE("Separate windows use the displayed screen's minimum and touch area",
         }
     }
 }
+
+TEST_CASE("Separate windows apply the selected aspect ratio to the top screen",
+          "[core][framebuffer_layout]") {
+    auto& settings = Settings::values;
+    const auto old_ratio = settings.aspect_ratio.GetValue();
+    const auto old_swap = settings.swap_screen.GetValue();
+    SCOPE_EXIT({
+        settings.aspect_ratio = old_ratio;
+        settings.swap_screen = old_swap;
+    });
+
+    settings.aspect_ratio = Settings::AspectRatio::R16_9;
+    for (const bool swap : {false, true}) {
+        settings.swap_screen = swap;
+        for (const bool upright : {false, true}) {
+            CAPTURE(swap, upright);
+            const auto top = Layout::SeparateWindowsLayout(upright ? 1080 : 1920,
+                                                            upright ? 1920 : 1080, swap, upright);
+            const auto bottom = Layout::SeparateWindowsLayout(upright ? 960 : 1280,
+                                                               upright ? 1280 : 960, !swap, upright);
+            CHECK(top.top_screen.GetWidth() == top.width);
+            CHECK(top.top_screen.GetHeight() == top.height);
+            CHECK(bottom.bottom_screen.GetWidth() == bottom.width);
+            CHECK(bottom.bottom_screen.GetHeight() == bottom.height);
+        }
+    }
+}
 #endif

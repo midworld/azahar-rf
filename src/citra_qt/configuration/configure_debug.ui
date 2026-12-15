@@ -271,6 +271,16 @@
         </property>
        </widget>
       </item>
+      <item row="8" column="0">
+       <widget class="QCheckBox" name="toggle_game_card_read_timing">
+        <property name="toolTip">
+         <string>Simulate the slower reads of a 3DS game card. This can fix menus in games such as Ridge Racer 3D, but increases loading times.</string>
+        </property>
+        <property name="text">
+         <string>Use game card read timing</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>

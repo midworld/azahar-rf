@@ -93,6 +93,7 @@ ConfigureDebug::ConfigureDebug(bool is_powered_on_, QWidget* parent)
     ui->toggle_renderer_debug->setEnabled(!is_powered_on);
     ui->toggle_pica_debugging->setEnabled(!is_powered_on);
     ui->toggle_dump_command_buffers->setEnabled(!is_powered_on);
+    ui->toggle_game_card_read_timing->setEnabled(!is_powered_on);
     ui->enable_rpc_server->setEnabled(!is_powered_on);
     ui->toggle_unique_data_console_type->setEnabled(!is_powered_on);
 
@@ -145,6 +146,7 @@ void ConfigureDebug::SetConfiguration() {
     ui->toggle_renderer_debug->setChecked(Settings::values.renderer_debug.GetValue());
     ui->toggle_pica_debugging->setChecked(Settings::values.pica_debugging.GetValue());
     ui->toggle_dump_command_buffers->setChecked(Settings::values.dump_command_buffers.GetValue());
+    ui->toggle_game_card_read_timing->setChecked(Settings::values.game_card_read_timing.GetValue());
 
     if (!Settings::IsConfiguringGlobal()) {
         if (Settings::values.cpu_clock_percentage.UsingGlobal()) {
@@ -192,6 +194,7 @@ void ConfigureDebug::ApplyConfiguration() {
     Settings::values.renderer_debug = ui->toggle_renderer_debug->isChecked();
     Settings::values.pica_debugging = ui->toggle_pica_debugging->isChecked();
     Settings::values.dump_command_buffers = ui->toggle_dump_command_buffers->isChecked();
+    Settings::values.game_card_read_timing = ui->toggle_game_card_read_timing->isChecked();
     Settings::values.instant_debug_log = ui->instant_debug_log->isChecked();
 
     ConfigurationShared::ApplyPerGameSetting(
@@ -217,6 +220,7 @@ void ConfigureDebug::SetupPerGameUI() {
     ui->toggle_unique_data_console_type->setVisible(false);
     ui->toggle_cpu_jit->setVisible(false);
     ui->toggle_fastinterp->setVisible(false);
+    ui->toggle_game_card_read_timing->setVisible(false);
 }
 
 void ConfigureDebug::RetranslateUI() {

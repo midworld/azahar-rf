@@ -600,6 +600,57 @@
          </property>
          <layout class="QVBoxLayout" name="verticalLayout_6">
           <item>
+           <layout class="QHBoxLayout" name="aspect_ratio_row">
+            <item>
+             <widget class="QLabel" name="aspect_ratio_label">
+              <property name="text">
+               <string>Display aspect ratio</string>
+              </property>
+              <property name="buddy">
+               <cstring>aspect_ratio</cstring>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="aspect_ratio">
+              <property name="toolTip">
+               <string>Reshape the picture without applying a widescreen patch. In separate windows, fixed ratios apply only to the top screen. With the Vulkan widescreen patch, use the separate Bottom Screen stretch option to fill the lower window.</string>
+              </property>
+              <item>
+               <property name="text">
+                <string>Default</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>16:9</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>4:3</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>21:9</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>16:10</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>Stretch</string>
+               </property>
+              </item>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
            <layout class="QHBoxLayout" name="horizontalLayout_5">
             <item>
              <widget class="QGroupBox" name="gb_top_screen_2">
