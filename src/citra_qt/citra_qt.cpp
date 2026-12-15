@@ -12,6 +12,10 @@
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QIcon>
+#include <QDockWidget>
+#include <QFontDatabase>
+#include <QPlainTextEdit>
+#include <QTimer>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPalette>
@@ -94,6 +98,7 @@
 #include "common/common_paths.h"
 #include "common/dynamic_library.h"
 #include "common/file_util.h"
+#include "common/hitch_tracker.h"
 #include "common/literals.h"
 #include "common/logging/backend.h"
 #include "common/logging/log.h"
@@ -743,6 +748,33 @@ void GMainWindow::InitializeDebugWidgets() {
 
     QMenu* debug_menu = ui->menu_View_Debugging;
 
+    auto* hitches = new QDockWidget(tr("Frame Hitches"), this);
+    hitches->setObjectName(QStringLiteral("FrameHitches"));
+    auto* report = new QPlainTextEdit(hitches);
+    report->setReadOnly(true);
+    report->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    report->setLineWrapMode(QPlainTextEdit::NoWrap);
+    hitches->setWidget(report);
+    addDockWidget(Qt::BottomDockWidgetArea, hitches);
+    hitches->hide();
+    debug_menu->addAction(hitches->toggleViewAction());
+
+    auto* refresh = new QTimer(hitches);
+    connect(refresh, &QTimer::timeout, report, [report] {
+        const auto text = QString::fromStdString(Common::Hitches::OverlayText());
+        if (text != report->toPlainText()) {
+            report->setPlainText(text);
+        }
+    });
+    connect(hitches, &QDockWidget::visibilityChanged, refresh, [refresh](bool visible) {
+        Common::Hitches::SetOverlayEnabled(visible);
+        if (visible) {
+            refresh->start(500);
+        } else {
+            refresh->stop();
+        }
+    });
+
 #if MICROPROFILE_ENABLED
     microProfileDialog = new MicroProfileDialog(this);
     microProfileDialog->hide();
@@ -1319,11 +1351,13 @@ void GMainWindow::ConnectMenuEvents() {
     // Tools debug
     connect_menu(ui->action_Debug_Pause, [this] {
         if (emu_thread) {
+            Common::Hitches::NotePaused(true);
             emu_thread->SetRunning(false);
         }
     });
     connect_menu(ui->action_Debug_Resume, [this] {
         if (emu_thread) {
+            Common::Hitches::NotePaused(system.frame_limiter.IsFrameAdvancing());
             emu_thread->SetRunning(true);
         }
     });
@@ -2842,6 +2876,7 @@ void GMainWindow::OnResumeGame(bool first_start) {
 
     PreventOSSleep();
 
+    Common::Hitches::NotePaused(false);
     emu_thread->SetRunning(true);
     system.frame_limiter.SetFrameAdvancing(false);
     graphics_api_button->setEnabled(false);
@@ -2877,6 +2912,7 @@ void GMainWindow::OnRestartGame() {
 }
 
 void GMainWindow::OnPauseGame() {
+    Common::Hitches::NotePaused(true);
     system.frame_limiter.SetFrameAdvancing(true);
     qt_cameras->PauseCameras();
 
