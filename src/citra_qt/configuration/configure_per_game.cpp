@@ -23,6 +23,7 @@
 #include "citra_qt/configuration/configure_layout.h"
 #include "citra_qt/configuration/configure_per_game.h"
 #include "citra_qt/configuration/configure_system.h"
+#include "citra_qt/external_mods.h"
 #include "citra_qt/util/util.h"
 #include "common/file_util.h"
 #include "core/core.h"
@@ -70,6 +71,14 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const QString
         mods_tab->hide();
     }
 
+#ifdef Q_OS_LINUX
+    if (title_id != 0) {
+        external_tab = std::make_unique<ExternalMods>(title_id, game_config->GetExternalMods(), this);
+        external_tab->setEnabled(!is_powered_on);
+        ui->tabWidget->addTab(external_tab.get(), tr("External Mods"));
+    }
+#endif
+
     setFocusPolicy(Qt::ClickFocus);
     setWindowTitle(tr("Properties"));
 
@@ -111,6 +120,9 @@ void ConfigurePerGame::ResetDefaults() {
 }
 
 void ConfigurePerGame::HandleAcceptedEvent() {
+    if (external_tab && external_tab->isEnabled() && !external_tab->ApplyFileChanges()) {
+        return;
+    }
     if (ui->tabWidget->currentWidget() == cheat_tab.get()) {
         cheat_tab->ApplyConfiguration();
     }
@@ -131,6 +143,9 @@ void ConfigurePerGame::ApplyConfiguration() {
 
     if (mods_tab->HasMods() && mods_tab->isEnabled()) {
         game_config->SetBundledMods(mods_tab->Selection());
+    }
+    if (external_tab && external_tab->isEnabled()) {
+        game_config->SetExternalMods(external_tab->Selection());
     }
     game_config->Save();
 }

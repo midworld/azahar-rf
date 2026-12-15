@@ -12,7 +12,6 @@
 #include "common/common_types.h"
 #include "common/file_derived.h"
 #include "common/logging/log.h"
-#include "common/settings.h"
 #include "common/tar_file.h"
 #include "core/core.h"
 #include "core/file_sys/bundled_mods.h"
@@ -43,13 +42,11 @@ namespace {
 /// Enabled managed external mod folders for a game: (mod_id, full directory path with trailing '/')
 std::vector<std::pair<std::string, std::string>> GetEnabledExternalModDirs(u64 program_id) {
     std::vector<std::pair<std::string, std::string>> dirs;
-    const std::string& raw = Settings::values.external_mods.GetValue();
+    const std::string raw = BundledMods::ExternalSelection(program_id);
     if (raw.empty()) {
         return dirs;
     }
-    const std::string base =
-        fmt::format("{}mods/{:016X}/external/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
-                    GetModId(program_id));
+    const std::string base = BundledMods::ExternalDirectory(program_id);
     std::istringstream ss{raw};
     for (std::string id; std::getline(ss, id, '+');) {
         if (id.empty() || id.find('/') != std::string::npos || id.find('\\') != std::string::npos ||

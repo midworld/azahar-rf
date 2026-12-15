@@ -52,11 +52,20 @@ struct Info {
     bool wide = false;
 };
 
+/// Validate the complete IPS stream before passing a patch to the loader.
+bool ValidIps(const std::string& ips);
+
 /// Available frame rates and add-ons, independent of the running title and its save state.
 std::vector<Info> List(u64 program_id);
 
 /// Bind a per-game frontend selection to its base title, including updates.
-void SetSelection(u64 program_id, std::string selection);
+void SetSelection(u64 program_id, std::string selection, std::string external = {});
+
+/// Ordered external IDs for this title. An internal title jump must not inherit another game's IDs.
+std::string ExternalSelection(u64 program_id);
+
+/// Managed install location shared by the Qt picker and the NCCH loader.
+std::string ExternalDirectory(u64 program_id);
 
 /// What LoadExec of a game does with the chosen mods.
 struct Use {

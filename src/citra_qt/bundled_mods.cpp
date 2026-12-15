@@ -12,7 +12,7 @@
 #include <QStringList>
 #include <QVBoxLayout>
 #include "citra_qt/bundled_mods.h"
-#include "common/settings.h"
+#include "citra_qt/external_mods.h"
 #include "core/file_sys/bundled_mods.h"
 
 namespace QtBundledMods {
@@ -64,15 +64,15 @@ QStringList Validate(const std::vector<FileSys::BundledMods::Info>& mods, const 
 
 void Reset() {
     FileSys::BundledMods::SetSelection(0, {});
-    Settings::values.external_mods.SetValue({});
     FileSys::BundledMods::Cancel();
     FileSys::BundledMods::TakeNotice();
 }
 
-void PrepareForBoot(u64 title_id, const QString& selection) {
+void PrepareForBoot(u64 title_id, const QString& selection, const QString& external) {
     QStringList skipped;
     const auto ids = Validate(FileSys::BundledMods::List(title_id), selection, skipped);
-    FileSys::BundledMods::SetSelection(title_id, ids.join(QLatin1Char('+')).toStdString());
+    FileSys::BundledMods::SetSelection(title_id, ids.join(QLatin1Char('+')).toStdString(),
+                                       ExternalMods::ForBoot(title_id, external).toStdString());
     if (!skipped.empty()) {
         FileSys::BundledMods::AddNotice(
             Selector::tr("Skipped unavailable or conflicting built-in mods: %1")

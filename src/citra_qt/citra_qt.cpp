@@ -1737,7 +1737,8 @@ void GMainWindow::BootGame(const QString& filename) {
             title_id == 0 ? name : fmt::format("{:016X}", title_id);
         LOG_INFO(Frontend, "Loading per application config file for title {}", config_file_name);
         QtConfig per_game_config(config_file_name, QtConfig::ConfigType::PerGameConfig);
-        QtBundledMods::PrepareForBoot(title_id, per_game_config.GetBundledMods());
+        QtBundledMods::PrepareForBoot(title_id, per_game_config.GetBundledMods(),
+                                      per_game_config.GetExternalMods());
     }
 
     // Artic Server cannot accept a client multiple times, so multiple loaders are not

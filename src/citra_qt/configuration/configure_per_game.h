@@ -19,6 +19,7 @@ namespace QtBundledMods {
 class Selector;
 }
 
+class ExternalMods;
 class ConfigureAudio;
 class ConfigureGeneral;
 class ConfigureEnhancements;
@@ -82,4 +83,5 @@ private:
     std::unique_ptr<ConfigureDebug> debug_tab;
     std::unique_ptr<ConfigureCheats> cheat_tab;
     std::unique_ptr<QtBundledMods::Selector> mods_tab;
+    std::unique_ptr<ExternalMods> external_tab;
 };

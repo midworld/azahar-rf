@@ -285,6 +285,17 @@ void QtConfig::SetBundledMods(const QString& selection) {
     }
 }
 
+QString QtConfig::GetExternalMods() const {
+    return global ? QString{}
+                  : ReadSetting(QStringLiteral("Mods/") + Settings::QKeys::external_mods).toString();
+}
+
+void QtConfig::SetExternalMods(const QString& selection) {
+    if (!global) {
+        WriteSetting(QStringLiteral("Mods/") + Settings::QKeys::external_mods, selection);
+    }
+}
+
 void QtConfig::ReadValues() {
     if (global) {
         ReadControlValues();

@@ -17,6 +17,7 @@
 #include <cryptopp/sha.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include "common/file_util.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
 #include "core/file_sys/bundled_mods.h"
@@ -25,6 +26,30 @@
 #include "core/loader/boot_code.h"
 
 namespace FileSys::BundledMods {
+
+// Validate the entire stream before recording any bytes for save states or merging patches.
+bool ValidIps(const std::string& ips) {
+    if (!ips.starts_with("PATCH")) {
+        return false;
+    }
+    std::size_t cursor = 5;
+    while (cursor + 3 <= ips.size()) {
+        if (ips.compare(cursor, 3, "EOF") == 0) {
+            return cursor > 5 && cursor + 3 == ips.size();
+        }
+        if (cursor + 5 > ips.size()) {
+            return false;
+        }
+        const std::size_t length = static_cast<u8>(ips[cursor + 3]) << 8 |
+                                   static_cast<u8>(ips[cursor + 4]);
+        if (length == 0 && (cursor + 8 > ips.size() ||
+                            (ips[cursor + 5] == 0 && ips[cursor + 6] == 0))) {
+            return false;
+        }
+        cursor += length == 0 ? 8 : 5 + length;
+    }
+    return false;
+}
 
 namespace {
 
@@ -157,30 +182,6 @@ std::string Sha256Hex(const u8* data, std::size_t size) {
         hex += fmt::format("{:02x}", b);
     }
     return hex;
-}
-
-// Validate the entire stream before recording any bytes for save states or merging patches.
-bool ValidIps(const std::string& ips) {
-    if (!ips.starts_with("PATCH")) {
-        return false;
-    }
-    std::size_t cursor = 5;
-    while (cursor + 3 <= ips.size()) {
-        if (ips.compare(cursor, 3, "EOF") == 0) {
-            return cursor > 5 && cursor + 3 == ips.size();
-        }
-        if (cursor + 5 > ips.size()) {
-            return false;
-        }
-        const std::size_t length = static_cast<u8>(ips[cursor + 3]) << 8 |
-                                   static_cast<u8>(ips[cursor + 4]);
-        if (length == 0 && (cursor + 8 > ips.size() ||
-                            (ips[cursor + 5] == 0 && ips[cursor + 6] == 0))) {
-            return false;
-        }
-        cursor += length == 0 ? 8 : 5 + length;
-    }
-    return false;
 }
 
 std::string ExheaderHash(const ExHeader_Header& exheader) {
@@ -472,10 +473,24 @@ void SetRoot(std::string new_root) {
     }
 }
 
-void SetSelection(u64 program_id, std::string selection) {
+void SetSelection(u64 program_id, std::string selection, std::string external) {
     std::scoped_lock lock{mutex};
     selection_owner = BaseTitleId(program_id);
     Settings::values.fps_mod.SetValue(std::move(selection));
+    Settings::values.external_mods.SetValue(std::move(external));
+}
+
+std::string ExternalSelection(u64 program_id) {
+    std::scoped_lock lock{mutex};
+    if (selection_owner && *selection_owner != BaseTitleId(program_id)) {
+        return {};
+    }
+    return Settings::values.external_mods.GetValue();
+}
+
+std::string ExternalDirectory(u64 program_id) {
+    return fmt::format("{}mods/{:016X}/external/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
+                       BaseTitleId(program_id));
 }
 
 std::vector<Info> List(u64 program_id) {

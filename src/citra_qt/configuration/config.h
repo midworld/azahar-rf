@@ -27,6 +27,8 @@ public:
     // Stored separately from the active session so opening properties cannot change a boot.
     QString GetBundledMods() const;
     void SetBundledMods(const QString& selection);
+    QString GetExternalMods() const;
+    void SetExternalMods(const QString& selection);
 
     static const std::array<int, Settings::NativeButton::NumButtons> default_buttons;
     static const std::array<std::array<int, 5>, Settings::NativeAnalog::NumAnalogs> default_analogs;

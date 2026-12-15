@@ -21,7 +21,7 @@ void Initialize();
 void Reset();
 
 /// Validate the per-title configuration independently of the properties dialog.
-void PrepareForBoot(u64 title_id, const QString& selection);
+void PrepareForBoot(u64 title_id, const QString& selection, const QString& external = {});
 
 /// Consume notices from both boot and asynchronous save state restoration.
 void ShowNotice(QWidget* parent);
