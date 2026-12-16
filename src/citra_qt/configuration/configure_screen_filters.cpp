@@ -4,8 +4,12 @@
 #include <algorithm>
 #include <QGridLayout>
 #include <QLabel>
+#include <QNetworkAccessManager>
+#include <QPushButton>
+#include <QSet>
 #include <QSpinBox>
 #include "citra_qt/configuration/configure_screen_filters.h"
+#include "citra_qt/configuration/shader_pack.h"
 #include "citra_qt/configuration/shader_preset.h"
 #include "video_core/post_processing.h"
 
@@ -62,7 +66,27 @@ ConfigureScreenFilters::ConfigureScreenFilters(QWidget* parent)
     preset_label->setObjectName(QStringLiteral("preset_label"));
     preset_label->setBuddy(preset);
     layout->addWidget(preset_label, 2, 0);
-    layout->addWidget(preset, 2, 1, 1, 3);
+    layout->addWidget(preset, 2, 1, 1, 2);
+    auto* download = new QPushButton(tr("Get presets…"), this);
+    download->setObjectName(QStringLiteral("get_shader_presets"));
+    layout->addWidget(download, 2, 3);
+    connect(download, &QPushButton::clicked, this, [this] {
+        QNetworkAccessManager network;
+        if (!QtShaderPack::Download(this, network)) {
+            return;
+        }
+        // Preserve the pending selection, including a per-game override or inheritance.
+        QSet<QString> existing;
+        for (int i = 0; i < preset->count(); ++i) {
+            existing.insert(preset->itemData(i).toString());
+        }
+        for (const auto& name : QtShaderPreset::List()) {
+            if (!existing.contains(name)) {
+                preset->addItem(name, name);
+            }
+        }
+        preset->showPopup();
+    });
     layout->addWidget(dynamic_resolution, 3, 0, 1, 4);
 
     auto& values = Settings::values;

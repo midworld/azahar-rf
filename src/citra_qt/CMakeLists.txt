@@ -385,10 +385,16 @@ endif()
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_VULKAN)
     option(ENABLE_QT_RF_SCREEN_FILTERS "Expose experimental Vulkan screen filters in Qt" OFF)
     if (ENABLE_QT_RF_SCREEN_FILTERS)
+        find_package(Qt6 REQUIRED COMPONENTS Network)
+        find_package(ZLIB REQUIRED)
+        target_link_libraries(citra_qt PRIVATE Qt6::Network ZLIB::ZLIB)
         target_compile_definitions(citra_qt PRIVATE ENABLE_QT_RF_SCREEN_FILTERS)
         target_sources(citra_qt PRIVATE
             configuration/configure_screen_filters.cpp
             configuration/configure_screen_filters.h
+            configuration/shader_pack.cpp
+            configuration/shader_pack.h
+            configuration/shader_pack_dialog.cpp
             configuration/shader_preset.cpp
             configuration/shader_preset.h
         )
