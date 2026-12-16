@@ -1588,7 +1588,8 @@ bool GMainWindow::LoadROM(const QString& filename) {
     }
 #endif
     const Core::System::ResultStatus result{
-        system.Load(*render_window, filename.toStdString(), secondary_emu_window)};
+        system.Load(*render_window, filename.toStdString(), secondary_emu_window,
+                    Core::System::TextureDiscovery::Deferred)};
 
     if (result != Core::System::ResultStatus::Success) {
 #ifdef ENABLE_DRM_LEASE

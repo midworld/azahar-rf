@@ -69,7 +69,8 @@
 static Frontend::WindowSystemType GetWindowSystemType();
 
 EmuThread::EmuThread(Core::System& system_, Frontend::GraphicsContext& core_context)
-    : system{system_}, core_context(core_context) {}
+    : system{system_}, core_context(core_context),
+      use_custom_textures{Settings::values.custom_textures.GetValue()} {}
 
 EmuThread::~EmuThread() = default;
 
@@ -113,6 +114,13 @@ void EmuThread::NotifyDebugMode(bool entering) {
 void EmuThread::run() {
     Common::Checked::SetRole(Common::Checked::Role::Emulation);
     MicroProfileOnThreadCreate("EmuThread");
+
+    // List packs off the GUI thread even without preloading. Create the texture workers
+    // before applying thread-specific Linux affinity and utilization hints.
+    if (!stop_run && use_custom_textures) {
+        system.CustomTexManager().FindCustomTextures(&stop_run);
+    }
+
 #ifdef __linux__
 #ifdef CITRA_LINUX_NCE
     const char* performance_cores = std::getenv("AZAHAR_EMU_PERFORMANCE_CORES");
@@ -190,7 +198,7 @@ void EmuThread::run() {
 #endif
     const auto scope = core_context.Acquire();
 
-    if (Settings::values.custom_textures && Settings::values.preload_textures) {
+    if (!stop_run && use_custom_textures && Settings::values.preload_textures) {
         emit LoadProgress(VideoCore::LoadCallbackStage::Preload, 0, 0, "");
         system.CustomTexManager().PreloadTextures(
             stop_run,

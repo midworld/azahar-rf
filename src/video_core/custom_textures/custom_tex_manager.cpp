@@ -85,8 +85,8 @@ void CustomTexManager::TickFrame() {
     }
 }
 
-void CustomTexManager::FindCustomTextures() {
-    if (textures_loaded) {
+void CustomTexManager::FindCustomTextures(std::atomic_bool* stop_run) {
+    if (textures_loaded || (stop_run && *stop_run)) {
         return;
     }
     if (!workers) {
@@ -94,7 +94,10 @@ void CustomTexManager::FindCustomTextures() {
     }
 
     const u64 title_id = system.Kernel().GetCurrentProcess()->codeset->program_id;
-    const auto textures = GetTextures(title_id);
+    const auto textures = GetTextures(title_id, stop_run);
+    if (stop_run && *stop_run) {
+        return;
+    }
     if (!ReadConfig(title_id)) {
         use_new_hash = false;
         skip_mipmap = true;
@@ -102,6 +105,9 @@ void CustomTexManager::FindCustomTextures() {
 
     custom_textures.reserve(textures.size());
     for (const FileUtil::FSTEntry& file : textures) {
+        if (stop_run && *stop_run) {
+            return;
+        }
         if (file.isDirectory) {
             continue;
         }
@@ -371,7 +377,8 @@ bool CustomTexManager::ReadConfig(u64 title_id, bool options_only) {
     return true;
 }
 
-std::vector<FileUtil::FSTEntry> CustomTexManager::GetTextures(u64 title_id) {
+std::vector<FileUtil::FSTEntry> CustomTexManager::GetTextures(
+    u64 title_id, std::atomic_bool* stop_run) {
     const std::string load_path =
         fmt::format("{}textures/{:016X}/", GetUserPath(FileUtil::UserPath::LoadDir), title_id);
     if (!FileUtil::Exists(load_path)) {
@@ -380,8 +387,10 @@ std::vector<FileUtil::FSTEntry> CustomTexManager::GetTextures(u64 title_id) {
 
     FileUtil::FSTEntry texture_dir;
     std::vector<FileUtil::FSTEntry> textures;
-    FileUtil::ScanDirectoryTree(load_path, texture_dir, 64);
-    FileUtil::GetAllFilesFromNestedEntries(texture_dir, textures);
+    FileUtil::ScanDirectoryTree(load_path, texture_dir, 64, stop_run);
+    if (!stop_run || !*stop_run) {
+        FileUtil::GetAllFilesFromNestedEntries(texture_dir, textures);
+    }
     return textures;
 }
 

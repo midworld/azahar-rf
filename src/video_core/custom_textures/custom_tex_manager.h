@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <list>
 #include <span>
 #include <unordered_map>
@@ -38,7 +39,8 @@ public:
     void TickFrame();
 
     /// Searches the load directory assigned to program_id for any custom textures and loads them
-    void FindCustomTextures();
+    /// A cancelled boot must discard the manager before using its textures.
+    void FindCustomTextures(std::atomic_bool* stop_run = nullptr);
 
     /// Reads the pack configuration file
     bool ReadConfig(u64 title_id, bool options_only = false);
@@ -74,7 +76,7 @@ private:
     bool ParseFilename(const FileUtil::FSTEntry& file, CustomTexture* texture);
 
     /// Returns a vector of all custom texture files.
-    std::vector<FileUtil::FSTEntry> GetTextures(u64 title_id);
+    std::vector<FileUtil::FSTEntry> GetTextures(u64 title_id, std::atomic_bool* stop_run);
 
     /// Creates the thread workers.
     void CreateWorkers();

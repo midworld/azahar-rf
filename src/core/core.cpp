@@ -586,7 +586,7 @@ System::ResultStatus System::SingleStep() {
 }
 
 System::ResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::string& filepath,
-                                  Frontend::EmuWindow* secondary_window) {
+                                  Frontend::EmuWindow* secondary_window, TextureDiscovery textures) {
     Settings::ResetTemporaryFrameLimit();
     FileUtil::SetCurrentRomPath(filepath);
     if (early_app_loader) {
@@ -764,7 +764,7 @@ System::ResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::st
     if (Settings::values.dump_textures) {
         custom_tex_manager->PrepareDumping(title_id);
     }
-    if (!custom_textures_left_to_frontend) {
+    if (textures == TextureDiscovery::Automatic && !custom_textures_left_to_frontend) {
         FindCustomTextures();
     }
 

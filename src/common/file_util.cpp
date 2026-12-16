@@ -737,7 +737,7 @@ u64 ScanDirectoryTree(const std::string& directory, FSTEntry& parent_entry, unsi
             entry.isDirectory = true;
             // is a directory, lets go inside if we didn't recurse to often
             if (recursion > 0) {
-                entry.size = ScanDirectoryTree(entry.physicalName, entry, recursion - 1);
+                entry.size = ScanDirectoryTree(entry.physicalName, entry, recursion - 1, stop_flag);
                 *num_entries_out += entry.size;
             } else {
                 entry.size = 0;

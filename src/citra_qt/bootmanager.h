@@ -90,6 +90,8 @@ private:
 
     Core::System& system;
     Frontend::GraphicsContext& core_context;
+    // Discovery and preload must agree even if the toggle changes during startup.
+    const bool use_custom_textures;
 
 signals:
     // Emitted on the GUI thread while emulation is suspended.

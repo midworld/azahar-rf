@@ -189,15 +189,20 @@ public:
         SendSignal(Signal::Shutdown);
     }
 
+    enum class TextureDiscovery { Automatic, Deferred };
+
     /**
      * Load an executable application.
      * @param emu_window Reference to the host-system window used for video output and keyboard
      *                   input.
      * @param filepath String path to the executable application to load on the host file system.
+     * @param textures Deferred gives the frontend responsibility for texture discovery for
+     *                 this load only, before preloading or running any guest code.
      * @returns ResultStatus code, indicating if the operation succeeded.
      */
     [[nodiscard]] ResultStatus Load(Frontend::EmuWindow& emu_window, const std::string& filepath,
-                                    Frontend::EmuWindow* secondary_window = {});
+                                    Frontend::EmuWindow* secondary_window = {},
+                                    TextureDiscovery textures = TextureDiscovery::Automatic);
 
     /**
      * Indicates if the emulated system is powered on (all subsystems initialized and able to run an
