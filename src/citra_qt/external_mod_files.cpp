@@ -53,7 +53,7 @@ const QStringList files{QStringLiteral("code.ips"), QStringLiteral("code.bps"),
                         QStringLiteral("icon.bin"), QStringLiteral("logo.bcma.lz")};
 const QStringList folders{QStringLiteral("exefs"), QStringLiteral("romfs"), QStringLiteral("romfs_ext")};
 
-QStringList Contents(const QDir& dir) {
+QStringList Contents(const QDir& dir, bool include_empty) {
     QStringList found;
     for (const auto& file : files) {
         const QFileInfo info(dir, file);
@@ -63,7 +63,8 @@ QStringList Contents(const QDir& dir) {
     }
     for (const auto& folder : folders) {
         const QFileInfo info(dir, folder);
-        if (!info.isSymLink() && info.isDir() && !QDir(info.filePath()).isEmpty()) {
+        if (!info.isSymLink() && info.isDir() &&
+            (include_empty || !QDir(info.filePath()).isEmpty())) {
             found.append(folder + QLatin1Char('/'));
         }
     }

@@ -14,7 +14,7 @@ using Imports = QMap<QString, QString>;
 bool ValidId(const QString& id);
 bool SafeRoot(const QString& root);
 bool Usable(const QDir& dir);
-QStringList Contents(const QDir& dir);
+QStringList Contents(const QDir& dir, bool include_empty = false);
 QString DisplayName(const QDir& dir);
 QString ImportSource(const QString& root, const QString& picked);
 QString UniqueId(const QDir& dir, const QString& name, const Imports& reserved);

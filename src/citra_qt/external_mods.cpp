@@ -153,6 +153,18 @@ ExternalMods::ExternalMods(u64 title_id, const QString& selection, QWidget* pare
                                "favor earlier entries. Later RomFS layers can replace earlier files."), this);
     info->setWordWrap(true);
     layout->addWidget(info);
+    // Loose files live outside external/ and are loaded independently of these checkboxes.
+    const QDir game(QFileInfo(root).absolutePath());
+    if (SafeRoot(root) && !Contents(game, true).isEmpty()) {
+        auto* hint = new QLabel(
+            tr("Unmanaged files in load/mods/%1/ remain enabled even when all mods below "
+               "are unchecked.").arg(game.dirName()), this);
+        hint->setTextFormat(Qt::PlainText);
+        hint->setWordWrap(true);
+        hint->setObjectName(QStringLiteral("legacyModsHint"));
+        hint->setToolTip(game.path().toHtmlEscaped());
+        layout->addWidget(hint);
+    }
     list->setObjectName(QStringLiteral("externalMods"));
     list->setRootIsDecorated(false);
     list->setHeaderLabels({tr("Mod"), tr("Contents")});
@@ -256,13 +268,9 @@ void ExternalMods::UpdateControls() {
     }
     if (!SafeRoot(root)) {
         notes << tr("The external mods folder is unavailable or linked.");
-    } else {
-        if (!Contents(QDir(QFileInfo(root).absolutePath())).isEmpty()) {
-            notes << tr("Loose mods in the game folder can also affect this title.");
-        }
-        if (!list->topLevelItemCount()) {
-            notes << tr("No external mods installed. Folder: %1").arg(root);
-        }
+    } else if (!list->topLevelItemCount()) {
+        notes << tr("No managed mods yet. Use Import folder to add a folder containing "
+                    "code.ips, code.bps, exheader.bin, exefs/ or romfs/.");
     }
     const auto details = notes.join(QLatin1Char('\n'));
     status->setToolTip(details.toHtmlEscaped());
