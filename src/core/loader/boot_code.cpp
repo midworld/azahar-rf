@@ -142,10 +142,10 @@ void Keep(u64 program_id, const std::array<Segment, 3>& segments, std::vector<u8
     };
 }
 
-void Restore(Core::System& system) {
+bool Restore(Core::System& system, u64 title_id) {
     std::scoped_lock lock{mutex};
     if (kept.program_id == 0) {
-        return;
+        return true;
     }
     std::shared_ptr<Kernel::Process> process;
     for (const auto& candidate : system.Kernel().GetProcessList()) {
@@ -155,7 +155,8 @@ void Restore(Core::System& system) {
         }
     }
     if (!process) {
-        return;
+        // A non-NCCH boot may still have an earlier title's entry in kept.
+        return kept.program_id != title_id;
     }
     Kernel::CodeSet& state = *process->codeset;
     const Segment& text = kept.segments[0];
@@ -169,19 +170,22 @@ void Restore(Core::System& system) {
             state.segments[i].size != kept.segments[i].size ||
             state.segments[i].offset != kept.segments[i].offset) {
             Refuse("it was saved with another version of the game");
-            return;
+            return false;
         }
     }
     if (state.DataSegment().addr != data.addr || state.DataSegment().offset != data.offset) {
         Refuse("it was saved with another version of the game");
-        return;
+        return false;
     }
     const std::size_t differing =
         CountDiffering(state.memory, kept.cartridge, text.offset, text.size) +
         CountDiffering(state.memory, kept.cartridge, ro.offset, ro.size);
-    if (differing > MAX_PATCHED_BYTES) {
+    // An identical patched boot image proves a match even for legacy states
+    // made with an external IPS larger than the cartridge difference threshold.
+    const bool large_patch = differing > MAX_PATCHED_BYTES;
+    if (large_patch && state.memory != kept.made) {
         Refuse("it was saved with another version of the game");
-        return;
+        return false;
     }
 
     auto& memory = system.Memory();
@@ -196,7 +200,7 @@ void Restore(Core::System& system) {
             Kernel::VMAPermission::ReadWrite, Kernel::MemoryState::Private, true);
         if (result != ResultSuccess) {
             Refuse("the memory it needs is not free in it");
-            return;
+            return false;
         }
         mapped = data.size - state_data_size;
     }
@@ -252,6 +256,11 @@ void Restore(Core::System& system) {
     std::string own_where;
     std::vector<u8> current;
     for (const Segment* segment : {&text, &ro}) {
+        // For a large, identical boot image, preserve the game's runtime edits even
+        // inside IPS records. Data expansion and mod state updates still apply below.
+        if (large_patch) {
+            break;
+        }
         current.resize(segment->size);
         memory.ReadBlock(*process, segment->addr, current.data(), segment->size);
         const u8* want = kept.made.data() + segment->offset;
@@ -390,13 +399,14 @@ void Restore(Core::System& system) {
     if (rewritten_bytes == 0 && data_bytes == 0 && mapped == 0 && values_changed == 0) {
         LOG_INFO(Loader, "Save state: the game's code is this boot's ({}){}",
                  kept.patch.empty() ? "no patch" : kept.patch, own_note);
-        return;
+        return true;
     }
     LOG_INFO(Loader,
              "Save state: the game's code made as this boot made it ({}): {} bytes of code in {} "
              "places rewritten, {} bytes of data, {} bytes of memory mapped for the mod{}",
              kept.patch.empty() ? "no patch" : kept.patch, rewritten_bytes, code_places,
              data_bytes, mapped, own_note);
+    return true;
 }
 
 } // namespace Loader::BootCode

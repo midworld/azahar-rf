@@ -118,6 +118,7 @@ public:
                                      ///< shader cache
         ErrorUnknown,                ///< Any other error
         ErrorNativeExecution,        ///< The native execution runner lost guest CPU state
+        ErrorIncompatibleBootCode,   ///< Restored code cannot run with this boot's timing
     };
 
     explicit System();
@@ -626,6 +627,7 @@ private:
 
     std::atomic_bool is_powered_on{};
 
+    bool incompatible_boot_code{};
     SaveStateStatus save_state_status = SaveStateStatus::NONE;
     SaveStateStatus save_state_request_status = SaveStateStatus::NONE;
     u32 save_state_slot = 0;

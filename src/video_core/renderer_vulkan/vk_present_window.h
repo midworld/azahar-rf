@@ -208,6 +208,9 @@ private:
     /// Tells the frame pacer and the hitch tracker about the display behind the swapchain.
     void UpdateDisplay();
 
+    void CheckRefreshRequest();
+    u64 last_refresh_request{1};
+
 public:
     /// By how many degrees the frames for this window are to be drawn turned, see
     /// Swapchain::GetPreRotation. Any thread.

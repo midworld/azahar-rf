@@ -5,10 +5,69 @@
 #include <catch2/catch_test_macros.hpp>
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "core/file_sys/bundled_mods.h"
+#include "core/frontend/dual_refresh.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/input.h"
 
+TEST_CASE("The picker and loader agree on refresh metadata", "[core][dual_refresh]") {
+    FileSys::BundledMods::Info mod;
+    CHECK(mod.IsStandardRate());
+    CHECK_FALSE(mod.IsDoubleRate());
+    mod.fps = 120;
+    CHECK_FALSE(mod.IsStandardRate());
+    CHECK_FALSE(mod.IsDoubleRate());
+    mod.refresh = 2;
+    CHECK(mod.IsDoubleRate());
+    mod.wide = true;
+    CHECK_FALSE(mod.IsDoubleRate());
+    mod.wide = false;
+    mod.addon = true;
+    CHECK_FALSE(mod.IsDoubleRate());
+    mod.refresh = 1;
+    mod.fps = 30;
+    CHECK(mod.IsStandardRate());
+}
+
 #ifndef ANDROID
+TEST_CASE("Double-rate mods need fresh timing from both ordered outputs", "[core][dual_refresh]") {
+    using namespace std::chrono_literals;
+    Frontend::DualRefresh pair;
+    auto& top = pair.Window(false);
+    auto& bottom = pair.Window(true);
+    REQUIRE_FALSE(pair.ReadyForBoot());
+    top.Update(8333333ns, true);
+    for (auto slow : {-1ns, 0ns, 8400000ns, 11111111ns, 16666667ns}) {
+        bottom.Update(slow, true);
+        CHECK_FALSE(pair.ReadyForBoot());
+    }
+    bottom.Update(6944444ns, false);
+    CHECK_FALSE(pair.ReadyForBoot());
+    bottom.Update(8341675ns, true);
+    CHECK(pair.ReadyForBoot());
+    const auto first = pair.Request();
+    CHECK_FALSE(pair.Confirmed(first));
+    top.Update(8333333ns, true, first);
+    CHECK_FALSE(pair.Confirmed(first));
+    bottom.Update(6944444ns, true, first);
+    REQUIRE(pair.Confirmed(first));
+    const auto next = pair.Request();
+    top.Update(8333333ns, true, next);
+    CHECK_FALSE(pair.Confirmed(next));
+    bottom.Update(16666667ns, true, next);
+    CHECK_FALSE(pair.Confirmed(first));
+    CHECK_FALSE(pair.ReadyForBoot());
+    bottom.Update(8333333ns, true, next);
+    REQUIRE(pair.Confirmed(next));
+    top.Invalidate();
+    CHECK_FALSE(pair.Confirmed(next));
+    CHECK_FALSE(pair.ReadyForBoot());
+    top.Update(8333333ns, true);
+    CHECK_FALSE(pair.Confirmed(next));
+    pair.Reset();
+    CHECK_FALSE(pair.ReadyForBoot());
+}
+
 namespace {
 
 class LayoutWindow final : public Frontend::EmuWindow {

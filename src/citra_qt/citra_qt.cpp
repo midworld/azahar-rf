@@ -4424,6 +4424,18 @@ bool GMainWindow::ShowExceptionDialog(Core::System::ResultStatus result,
 void GMainWindow::OnCoreError(Core::System::ResultStatus result, std::string details) {
     QString status_message;
 
+    if (result == Core::System::ResultStatus::ErrorIncompatibleBootCode) {
+        // The game may have changed while this notification was queued.
+        if (!emu_thread || sender() != emu_thread.get()) {
+            return;
+        }
+        ShutdownGame();
+        QMessageBox::critical(this, tr("Incompatible Save State"),
+                              tr("The saved game code could not be updated for the current game "
+                                 "version and mods. Emulation stopped. Please restart the game."));
+        return;
+    }
+
     // Handle exception dialogs separately
     if (result == Core::System::ResultStatus::ErrorCoreExceptionRaised) {
         if (ShowExceptionDialog(result, details)) {

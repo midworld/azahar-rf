@@ -30,7 +30,8 @@ class Selector final : public QWidget {
     Q_OBJECT
 
 public:
-    Selector(u64 title_id, const QString& selection, QWidget* parent);
+    Selector(u64 title_id, const QString& selection, QWidget* parent, bool running = false);
+    bool CanSave() const;
     bool HasMods() const;
     QString Selection() const;
     void RestoreSelection(const QString& selection);
@@ -41,6 +42,7 @@ signals:
 private:
     QAbstractButton* original;
     std::vector<std::pair<QString, QAbstractButton*>> choices;
+    u64 confirmed_request{};
 };
 
 } // namespace QtBundledMods

@@ -81,6 +81,9 @@ public:
         return refresh_period;
     }
 
+    /// Query only on the thread that owns this swapchain.
+    std::chrono::nanoseconds QueryRefreshPeriod() const;
+
     /// Name of the present mode in use
     const char* GetPresentModeName() const {
         switch (present_mode) {

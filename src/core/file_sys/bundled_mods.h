@@ -50,7 +50,18 @@ struct Info {
     u32 refresh = 1;
     bool addon = false;
     bool wide = false;
+
+    bool IsStandardRate() const {
+        return refresh == 1 && fps <= 60;
+    }
+
+    bool IsDoubleRate() const {
+        return refresh == 2 && fps == 120 && !addon && !wide;
+    }
 };
+
+/// The UI and the loader must also verify the current display timings independently.
+bool AllowsDualRefresh();
 
 /// Validate the complete IPS stream before passing a patch to the loader.
 bool ValidIps(const std::string& ips);

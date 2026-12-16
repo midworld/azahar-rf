@@ -68,6 +68,7 @@ void Keep(u64 program_id, const std::array<Segment, 3>& segments, std::vector<u8
           std::vector<Stretch> written);
 
 /// After a save state was loaded: gives the game's process the code this boot made, see above
-void Restore(Core::System& system);
+/// Returns false if the current game's code could not be restored.
+bool Restore(Core::System& system, u64 title_id);
 
 } // namespace Loader::BootCode

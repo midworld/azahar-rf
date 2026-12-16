@@ -25,6 +25,7 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/file_sys/bundled_mods.h"
+#include "core/frontend/dual_refresh.h"
 #include "core/hle/kernel/wait_trace.h"
 #include "core/hle/service/gsp/gsp_gpu.h"
 #include "core/hle/service/plgldr/plgldr.h"
@@ -2085,36 +2086,39 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
     impl->system.perf_stats->PublishCpuTimes();
     Kernel::WaitTrace::NoteVBlank(impl->system);
     // The emulated display may refresh several times as often as the 3DS's (for the built-in
-    // frame-rate mod in use; the profile property raises it for tests): the game sees all of
-    // those VBlanks, and as many images are presented as the host display refreshes: every one
-    // on a 120 Hz screen, every other one on a 60 Hz screen
+    // frame-rate mod in use; the profile property raises it for tests).
     const u32 multiplier = std::max<u32>(FileSys::BundledMods::RefreshMultiplier(),
                                          Common::TraceMarkers::RefreshMultiplier());
     const s64 period = static_cast<s64>(FRAME_TICKS / multiplier);
-    u32 present_every = multiplier;
-    if (multiplier > 1) {
-        const auto host = impl->renderer->DisplayRefreshPeriod();
-        if (host.count() > 0) {
-            const double emulated_hz = SCREEN_REFRESH_RATE * multiplier;
-            const double host_hz = 1e9 / static_cast<double>(host.count());
-            present_every = std::clamp<u32>(static_cast<u32>(std::lround(emulated_hz / host_hz)), 1,
-                                            multiplier);
+    // Once verified at boot, keep presenting every image even if an output changes.
+    u32 present_every = 1;
+    bool profile_at_60hz = false;
+    if constexpr (!Frontend::DualRefresh::Required) {
+        present_every = multiplier;
+        if (multiplier > 1) {
+            const auto host = impl->renderer->DisplayRefreshPeriod();
+            if (host.count() > 0) {
+                const double emulated_hz = SCREEN_REFRESH_RATE * multiplier;
+                const double host_hz = 1e9 / static_cast<double>(host.count());
+                present_every = std::clamp<u32>(
+                    static_cast<u32>(std::lround(emulated_hz / host_hz)), 1, multiplier);
+            }
         }
-    }
-    // (profile builds: every image presented at 60 Hz, the game at a fraction of its speed)
-    const bool every_image = multiplier > 1 && Common::TraceMarkers::PresentEveryImage();
-    if (every_image) {
-        present_every = 1;
+        // (profile builds: every image presented at 60 Hz, the game at a fraction of its speed)
+        profile_at_60hz = multiplier > 1 && Common::TraceMarkers::PresentEveryImage();
+        if (profile_at_60hz) {
+            present_every = 1;
+        }
     }
     if (multiplier != impl->refresh_multiplier || present_every != impl->present_every) {
         impl->refresh_multiplier = multiplier;
         impl->present_every = present_every;
-        impl->renderer->SetImagePeriod(every_image
-                                           ? 1e9 / SCREEN_REFRESH_RATE
-                                           : 1e9 / SCREEN_REFRESH_RATE * present_every / multiplier);
+        const double image_ns = 1e9 / SCREEN_REFRESH_RATE;
+        impl->renderer->SetImagePeriod(profile_at_60hz ? image_ns
+                                                       : image_ns * present_every / multiplier);
         LOG_INFO(HW_GPU, "Emulated display at {:.0f} Hz, every {} of its images presented{}",
                  SCREEN_REFRESH_RATE * multiplier, present_every == 1 ? "one" : "second",
-                 every_image ? ", at 60 Hz" : "");
+                 profile_at_60hz ? ", at 60 Hz" : "");
     }
     const bool presents = ++impl->vblank_count % present_every == 0;
     impl->next_vblank_ticks =

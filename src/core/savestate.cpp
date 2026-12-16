@@ -17,6 +17,8 @@
 #include "common/swap.h"
 #include "common/zstd_compression.h"
 #include "core/core.h"
+#include "core/file_sys/bundled_mods.h"
+#include "core/frontend/dual_refresh.h"
 #include "core/loader/loader.h"
 #include "core/movie.h"
 #include "core/savestate.h"
@@ -35,7 +37,26 @@ struct CSTHeader {
     std::array<u8, 20> build_version{}; /// Latest build version, used as compatibility.
     u32_le zero_2{};                    /// Should be zero, just in case.
 
-    std::array<u8, 168> reserved{}; /// Make heading 256 bytes so it has consistent size
+    std::array<u8, 4> refresh{}; // RF, format version, multiplier. Older states leave this zero.
+    std::array<u8, 164> reserved{};
+
+    void RecordRefresh() {
+        // Other frontends may keep saved code after a failed rate change. Their
+        // current mod selection cannot identify the rate of that code.
+        if constexpr (Frontend::DualRefresh::Required) {
+            refresh = {'R', 'F', 1, static_cast<u8>(FileSys::BundledMods::RefreshMultiplier())};
+        }
+    }
+
+    void ReadSystem(std::istream& stream, System& system) const {
+        iarchive ia{stream};
+        if constexpr (Frontend::DualRefresh::Required) {
+            if (refresh[0] == 'R' && refresh[1] == 'F' && refresh[2] == 1) {
+                ia.get_helper<SavedRefresh>(&SavedRefresh::key).multiplier = refresh[3];
+            }
+        }
+        ia & system;
+    }
 };
 static_assert(sizeof(CSTHeader) == 256, "CSTHeader should be 256 bytes");
 #pragma pack(pop)
@@ -191,6 +212,7 @@ void System::SaveState(u32 slot) const {
     CSTHeader header{};
     header.filetype = header_magic_bytes;
     header.program_id = title_id;
+    header.RecordRefresh();
     std::string rev_bytes;
     CryptoPP::StringSource ss(Common::g_scm_rev, true,
                               new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
@@ -286,8 +308,7 @@ void System::LoadState(u32 slot) {
     sstream.exceptions(std::ios_base::badbit);
 
     // Deserialize directly from streaming ZSTD decompression (zero full-state RAM copies)
-    iarchive ia{sstream};
-    ia&* this;
+    header.ReadSystem(sstream, *this);
     // Drain end-of-frame trailer so ZSTD always verifies the content checksum and frame completion.
     zstd_buf.sgetc();
 
@@ -318,6 +339,7 @@ std::vector<u8> System::SaveStateBuffer() const {
     CSTHeader header{};
     header.filetype = header_magic_bytes;
     header.program_id = title_id;
+    header.RecordRefresh();
     std::string rev_bytes;
     CryptoPP::StringSource ss(Common::g_scm_rev, true,
                               new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
@@ -382,8 +404,7 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
     sstream.exceptions(std::ios_base::badbit);
 
     // Deserialize
-    iarchive ia{sstream};
-    ia&* this;
+    header.ReadSystem(sstream, *this);
     // Drain end-of-frame trailer so ZSTD always verifies the content checksum and frame completion.
     zstd_buf.sgetc();
 

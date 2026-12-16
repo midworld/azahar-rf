@@ -11,6 +11,7 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "common/trace_markers.h"
+#include "core/frontend/dual_refresh.h"
 #include "core/frontend/emu_window.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
@@ -313,6 +314,9 @@ PresentWindow::~PresentWindow() {
     if (next_surface && next_surface != surface) {
         instance.GetInstance().destroySurfaceKHR(next_surface);
         next_surface = vk::SurfaceKHR{};
+    }
+    if constexpr (Frontend::DualRefresh::Required) {
+        Frontend::dual_refresh.Window(!is_main_window).Invalidate();
     }
     device.destroyRenderPass(present_renderpass);
     device.destroyRenderPass(present_renderpass_uncleared);
@@ -677,7 +681,33 @@ void PresentWindow::UpdateImageWait() {
     }
 }
 
+void PresentWindow::CheckRefreshRequest() {
+    if constexpr (!Frontend::DualRefresh::Required) {
+        return;
+    }
+    auto& output = Frontend::dual_refresh.Window(!is_main_window);
+    if (swapchain.NeedsRecreation()) {
+        output.Invalidate();
+        return;
+    }
+    const u64 request = Frontend::dual_refresh.Requested();
+    if (request == last_refresh_request) {
+        return;
+    }
+    last_refresh_request = request;
+    // FIFO is the only supported mode that preserves the entire sequence.
+    // A leased panel may discard queued frames even with FIFO.
+    const bool ordered = swapchain.IsFifo() && !drop_stale_frames;
+    output.Update(swapchain.QueryRefreshPeriod(), ordered, request);
+}
+
 void PresentWindow::UpdateDisplay() {
+    if constexpr (Frontend::DualRefresh::Required) {
+        const bool ordered =
+            !swapchain.NeedsRecreation() && swapchain.IsFifo() && !drop_stale_frames;
+        auto& output = Frontend::dual_refresh.Window(!is_main_window);
+        output.Update(swapchain.GetRefreshPeriod(), ordered);
+    }
     pre_rotation.store(swapchain.GetPreRotation(), std::memory_order_relaxed);
     if (!is_main_window) {
         return;
@@ -1012,6 +1042,9 @@ bool PresentWindow::AcquireAhead(std::chrono::nanoseconds patience, std::stop_to
 }
 
 bool PresentWindow::RemakeImages(bool new_surface, std::stop_token token) {
+    if constexpr (Frontend::DualRefresh::Required) {
+        Frontend::dual_refresh.Window(!is_main_window).Invalidate();
+    }
     do {
         vk::Extent2D extent{};
         if (new_surface) {
@@ -1114,6 +1147,7 @@ void PresentWindow::Show(Frame* frame) {
         swapchain.Present(frame->image_index, frame->render_ready, frame->present_id,
                           frame->desired_time);
     }
+    CheckRefreshRequest();
     if (frame->present_id != 0) {
         std::scoped_lock surface_lock{recreate_surface_mutex};
         for (const vk::PastPresentationTimingGOOGLE& timing : swapchain.TakePresentTimings()) {
@@ -1154,6 +1188,9 @@ void PresentWindow::NotifySurfaceChanged() {
 void PresentWindow::CopyToSwapchain(Frame* frame) {
     CITRA_TRACE_SCOPE("Vulkan::CopyToSwapchain");
     const auto recreate_swapchain = [&]([[maybe_unused]] bool new_surface = true) {
+        if constexpr (Frontend::DualRefresh::Required) {
+            Frontend::dual_refresh.Window(!is_main_window).Invalidate();
+        }
 #ifdef ANDROID
         if (new_surface) {
             std::unique_lock lock{recreate_surface_mutex};
@@ -1360,6 +1397,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         }
     }
 
+    CheckRefreshRequest();
     if (frame->present_id != 0) {
         // Asking the display can take a while: not something to hold up submissions for
         std::scoped_lock surface_lock{recreate_surface_mutex};

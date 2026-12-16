@@ -62,9 +62,8 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const QString
     ui->tabWidget->addTab(debug_tab.get(), tr("Debug"));
     ui->tabWidget->addTab(cheat_tab.get(), tr("Cheats"));
     mods_tab = std::make_unique<QtBundledMods::Selector>(title_id, game_config->GetBundledMods(),
-                                                         this);
+                                                         this, is_powered_on);
     if (mods_tab->HasMods()) {
-        mods_tab->setEnabled(!is_powered_on);
         ui->tabWidget->addTab(mods_tab.get(), tr("Mods"));
     } else {
         // The page still belongs to the dialog and would otherwise show over the properties dialog.
@@ -147,7 +146,7 @@ void ConfigurePerGame::ApplyConfiguration() {
     system.ApplySettings();
     Settings::LogSettings();
 
-    if (mods_tab->HasMods() && mods_tab->isEnabled()) {
+    if (mods_tab->HasMods() && mods_tab->CanSave()) {
         game_config->SetBundledMods(mods_tab->Selection());
     }
     if (external_tab && external_tab->isEnabled()) {

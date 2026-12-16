@@ -15,6 +15,8 @@
 #include "common/settings.h"
 #include "common/trace_markers.h"
 #include "core/core.h"
+#include "core/file_sys/bundled_mods.h"
+#include "core/frontend/dual_refresh.h"
 #include "core/frontend/emu_window.h"
 #include "video_core/gpu.h"
 #include "video_core/pica/pica_core.h"
@@ -682,6 +684,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
     window.SetNativeScale(native_scale);
 #endif
     if (!Settings::values.use_skip_duplicate_frames.GetValue() ||
+        (Frontend::DualRefresh::Required && FileSys::BundledMods::RefreshMultiplier() > 1) ||
         Core::PerfStats::game_frames_updated) {
         const bool direct = window.DrawsIntoSwapchain();
         Frame* frame = window.GetRenderFrame();

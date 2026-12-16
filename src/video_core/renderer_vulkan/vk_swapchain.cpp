@@ -131,14 +131,7 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
         throw;
     }
 
-    refresh_period = {};
-    if (instance.IsDisplayTimingSupported()) {
-        vk::RefreshCycleDurationGOOGLE cycle{};
-        if (instance.GetDevice().getRefreshCycleDurationGOOGLE(swapchain, &cycle) ==
-            vk::Result::eSuccess) {
-            refresh_period = std::chrono::nanoseconds{cycle.refreshDuration};
-        }
-    }
+    refresh_period = QueryRefreshPeriod();
 
     SetupImages();
     RefreshSemaphores();
@@ -149,6 +142,18 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
     }
     LOG_INFO(Render_Vulkan, "Swapchain with {} images, present mode {}, refresh period {} ns",
              image_count, GetPresentModeName(), refresh_period.count());
+}
+
+std::chrono::nanoseconds Swapchain::QueryRefreshPeriod() const {
+    if (!instance.IsDisplayTimingSupported() || !swapchain || needs_recreation) {
+        return {};
+    }
+    vk::RefreshCycleDurationGOOGLE cycle{};
+    if (instance.GetDevice().getRefreshCycleDurationGOOGLE(swapchain, &cycle) !=
+        vk::Result::eSuccess) {
+        return {};
+    }
+    return std::chrono::nanoseconds{cycle.refreshDuration};
 }
 
 bool Swapchain::AcquireNextImage() {

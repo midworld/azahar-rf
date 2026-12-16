@@ -10,10 +10,12 @@
 #include <QMessageBox>
 #include <QRadioButton>
 #include <QStringList>
+#include <QTimer>
 #include <QVBoxLayout>
 #include "citra_qt/bundled_mods.h"
 #include "citra_qt/external_mods.h"
 #include "core/file_sys/bundled_mods.h"
+#include "core/frontend/dual_refresh.h"
 
 namespace QtBundledMods {
 
@@ -27,15 +29,24 @@ void Initialize() {
 
 namespace {
 
-// A Qt screen mode alone cannot confirm that the renderer presents every VBlank.
-// Keep double-rate mods disabled until this can be verified for the active output.
+// A saved choice is only a request. Begin checks the new pair of swapchains
+// before applying any patch, even when the properties dialog was never opened.
+bool DoubleRate(const FileSys::BundledMods::Info& mod) {
+    return Frontend::DualRefresh::Required && mod.IsDoubleRate();
+}
+
 bool Supported(const FileSys::BundledMods::Info& mod) {
-    return mod.refresh == 1 && mod.fps <= 60;
+    return mod.IsStandardRate() || DoubleRate(mod);
+}
+
+bool Verified(u64 request) {
+    return FileSys::BundledMods::AllowsDualRefresh() && Frontend::dual_refresh.Confirmed(request);
 }
 
 QStringList Validate(const std::vector<FileSys::BundledMods::Info>& mods, const QString& selection,
                      QStringList& skipped) {
     QString fps;
+    bool double_rate = false;
     QStringList addons;
     for (const auto& id : selection.split(QLatin1Char('+'), Qt::SkipEmptyParts)) {
         const auto it = std::ranges::find(mods, id.toStdString(), &FileSys::BundledMods::Info::id);
@@ -48,8 +59,14 @@ QStringList Validate(const std::vector<FileSys::BundledMods::Info>& mods, const 
             if (!addons.contains(id)) {
                 addons.append(id);
             }
-        } else if (fps.isEmpty()) {
+        } else if (fps.isEmpty() || (double_rate && !DoubleRate(*it))) {
+            // A malformed profile can request two rates. Preserve the first
+            // ordinary rate that Qt would have used before double-rate support.
+            if (!fps.isEmpty()) {
+                skipped.append(fps);
+            }
             fps = id;
+            double_rate = DoubleRate(*it);
         } else if (id != fps) {
             skipped.append(id);
         }
@@ -63,6 +80,7 @@ QStringList Validate(const std::vector<FileSys::BundledMods::Info>& mods, const 
 } // namespace
 
 void Reset() {
+    Frontend::dual_refresh.Reset();
     FileSys::BundledMods::SetSelection(0, {});
     FileSys::BundledMods::Cancel();
     FileSys::BundledMods::TakeNotice();
@@ -92,7 +110,8 @@ void ShowNotice(QWidget* parent) {
     }
 }
 
-Selector::Selector(u64 title_id, const QString& selection, QWidget* parent) : QWidget(parent) {
+Selector::Selector(u64 title_id, const QString& selection, QWidget* parent, bool running)
+    : QWidget(parent) {
     const auto mods = FileSys::BundledMods::List(title_id);
     QStringList skipped;
     const auto selected = Validate(mods, selection, skipped);
@@ -118,15 +137,21 @@ Selector::Selector(u64 title_id, const QString& selection, QWidget* parent) : QW
             button = new QRadioButton(this);
         }
         button->setText(QString::fromStdString(mod.name));
-        button->setEnabled(Supported(mod));
-        button->setChecked(button->isEnabled() && selected.contains(id));
+        // Preserve a saved, unavailable choice when editing unrelated settings.
+        button->setEnabled(Supported(mod) && (!DoubleRate(mod) || running) &&
+                           !(running && mod.addon));
+        button->setChecked(selected.contains(id));
         choices.emplace_back(id, button);
         connect(button, &QAbstractButton::clicked, this, &Selector::SelectionChanged);
         layout->addWidget(button);
 
         QStringList details;
-        if (!Supported(mod)) {
-            details << tr("Unavailable until 120 Hz presentation is verified.");
+        if (DoubleRate(mod)) {
+            details << tr("To select 120 FPS, open the current game's settings while both Vulkan "
+                          "windows are presenting at 120 Hz or faster. Enable VSync and turn frame "
+                          "skipping off. The next launch checks both displays again.");
+        } else if (!Supported(mod)) {
+            details << tr("Unsupported frame rate.");
         }
         for (const auto* field : {&mod.version, &mod.description, &mod.credit}) {
             if (!field->empty()) {
@@ -142,13 +167,34 @@ Selector::Selector(u64 title_id, const QString& selection, QWidget* parent) : QW
         }
     }
     layout->addStretch();
+    if (running) {
+        confirmed_request = 1; // A new swapchain alone cannot unlock a live edit.
+        setEnabled(false);
+        if (std::ranges::any_of(mods, DoubleRate)) {
+            // Only edit the next boot's frame rate. Do not touch the running patch,
+            // its multiplier, or the renderer from the GUI thread.
+            help->setText(tr("Frame rate changes apply the next time you start the game."));
+            auto* timer = new QTimer(this);
+            connect(timer, &QTimer::timeout, this,
+                    [this, request = Frontend::dual_refresh.Request()]() mutable {
+                        confirmed_request = request;
+                        setEnabled(Verified(request));
+                        request = Frontend::dual_refresh.Request();
+                    });
+            timer->start(250);
+        }
+    }
+}
+
+bool Selector::CanSave() const {
+    return isEnabled() && (!confirmed_request || Verified(confirmed_request));
 }
 
 void Selector::RestoreSelection(const QString& selection) {
     const auto ids = selection.split(QLatin1Char('+'), Qt::SkipEmptyParts);
     original->setChecked(true);
     for (const auto& [id, button] : choices) {
-        button->setChecked(button->isEnabled() && ids.contains(id));
+        button->setChecked(ids.contains(id));
     }
 }
 

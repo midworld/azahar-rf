@@ -48,7 +48,9 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/dumping/backend.h"
+#include "core/file_sys/bundled_mods.h"
 #include "core/file_sys/ncch_container.h"
+#include "core/frontend/dual_refresh.h"
 #include "core/frontend/image_interface.h"
 #ifdef ENABLE_GDBSTUB
 #include "core/gdbstub/gdbstub.h"
@@ -237,6 +239,10 @@ SliceTally& Tally() {
 #endif
 
 System::ResultStatus System::RunLoop(bool tight_loop) {
+    // Also block SingleStep and a resume racing the frontend's shutdown.
+    if (incompatible_boot_code) [[unlikely]] {
+        return ResultStatus::ErrorIncompatibleBootCode;
+    }
 #ifdef CITRA_LINUX_NCE
     // A resume or SingleStep can race the frontend's handling of a failed native slice.
     if (nce_session && nce_session->GetHost().LostGuestState()) [[unlikely]] {
@@ -337,7 +343,8 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         } catch (const std::exception& e) {
             LOG_ERROR(Core, "Error loading: {}", e.what());
             status_details = e.what();
-            return ResultStatus::ErrorSavestate;
+            return incompatible_boot_code ? ResultStatus::ErrorIncompatibleBootCode
+                                          : ResultStatus::ErrorSavestate;
         }
         frame_limiter.WaitOnce();
         return ResultStatus::Success;
@@ -768,6 +775,7 @@ System::ResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::st
         FindCustomTextures();
     }
 
+    incompatible_boot_code = false;
     status = ResultStatus::Success;
     m_emu_window = &emu_window;
     m_secondary_window = secondary_window;
@@ -1446,9 +1454,14 @@ void System::serialize(Archive& ar, const unsigned int file_version) {
 
     // This needs to be set from somewhere - might as well be here!
     if (Archive::is_loading::value) {
-        // The game's code as this boot made it (with the mod chosen now), not as the boot that
-        // saved the state did
-        Loader::BootCode::Restore(*this);
+        // Try the current boot's code on all frontends. If it cannot be applied,
+        // Linux Qt can keep the saved code only at a known standard rate on both sides.
+        const bool restored = Loader::BootCode::Restore(*this, title_id);
+        if (Frontend::DualRefresh::Required && !restored) {
+            const auto& saved = ar.template get_helper<SavedRefresh>(&SavedRefresh::key);
+            incompatible_boot_code =
+                saved.multiplier != 1 || FileSys::BundledMods::RefreshMultiplier() != 1;
+        }
 
         u32 cheats_pid;
         ar & cheats_pid;
@@ -1505,6 +1518,9 @@ void System::serialize(Archive& ar, const unsigned int file_version) {
     }
 
     save_state_status = SaveStateStatus::NONE;
+    if (incompatible_boot_code) {
+        throw std::runtime_error("Could not restore the current boot's game code");
+    }
 }
 
 SERIALIZE_IMPL(System)

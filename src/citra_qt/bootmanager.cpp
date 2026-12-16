@@ -296,7 +296,11 @@ void EmuThread::run() {
             }
 
             exec_step = false;
-            [[maybe_unused]] const Core::System::ResultStatus result = system.SingleStep();
+            const auto result = system.SingleStep();
+            if (result == Core::System::ResultStatus::ErrorIncompatibleBootCode) {
+                emit ErrorThrown(result, system.GetStatusDetails());
+                continue;
+            }
             enter_debug_mode();
             yieldCurrentThread();
 

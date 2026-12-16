@@ -22,6 +22,7 @@
 #include "common/settings.h"
 #include "core/file_sys/bundled_mods.h"
 #include "core/file_sys/ncch_container.h"
+#include "core/frontend/dual_refresh.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "core/loader/boot_code.h"
 
@@ -493,6 +494,17 @@ std::string ExternalDirectory(u64 program_id) {
                        BaseTitleId(program_id));
 }
 
+bool AllowsDualRefresh() {
+#ifdef ANDROID
+    return false;
+#else
+    return Frontend::DualRefresh::Required &&
+           Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::Vulkan &&
+           Settings::values.layout_option.GetValue() == Settings::LayoutOption::SeparateWindows &&
+           !Settings::values.use_skip_duplicate_frames.GetValue();
+#endif
+}
+
 std::vector<Info> List(u64 program_id) {
     std::scoped_lock lock{mutex};
     std::vector<Info> mods;
@@ -604,6 +616,16 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
             continue;
         }
         const auto& name = info->name;
+        // The picker checks the previous session. Verify the new swapchains here,
+        // including automatic add-ons and hand-edited IDs.
+        if (Frontend::DualRefresh::Required && !info->IsStandardRate() &&
+            (!info->IsDoubleRate() || !AllowsDualRefresh() ||
+             !Frontend::dual_refresh.ReadyForBoot())) {
+            left_out.push_back(fmt::format(
+                "{} requires two verified 120 Hz Vulkan outputs with VSync and no frame skipping.",
+                name));
+            continue;
+        }
         if (info->wide && !wide_active) {
             LOG_INFO(Loader, "Built-in mod {} ({}) skipped: 16:9 top screen is off", id, name);
             continue;

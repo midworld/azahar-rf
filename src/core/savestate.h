@@ -10,6 +10,13 @@
 
 namespace Core {
 
+// Per-archive metadata from the CST header, outside the serialized System payload.
+// A unique Boost helper key keeps it separate from other serialization helpers.
+struct SavedRefresh {
+    static inline int key;
+    u8 multiplier{};
+};
+
 struct SaveStateInfo {
     u32 slot;
     u64 time;
