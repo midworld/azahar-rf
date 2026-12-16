@@ -58,6 +58,16 @@ bool ValidIps(const std::string& ips);
 /// Available frame rates and add-ons, independent of the running title and its save state.
 std::vector<Info> List(u64 program_id);
 
+/// Read-only preview for a mod picker. Without the game's code only a supplied override
+/// header can identify a revision, otherwise the primary patch is an estimate.
+struct PatchPreview {
+    std::string name;
+    std::vector<u8> ips;
+    bool header_matched;
+};
+std::optional<PatchPreview> PreviewPatch(u64 program_id, const std::string& id,
+                                         const ExHeader_Header* header);
+
 /// Bind a per-game frontend selection to its base title, including updates.
 void SetSelection(u64 program_id, std::string selection, std::string external = {});
 

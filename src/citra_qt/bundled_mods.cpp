@@ -101,9 +101,10 @@ Selector::Selector(u64 title_id, const QString& selection, QWidget* parent) : QW
                                "patch compatibility are checked at startup."), this);
     help->setWordWrap(true);
     layout->addWidget(help);
-    auto* original = new QRadioButton(tr("Original frame rate"), this);
+    original = new QRadioButton(tr("Original frame rate"), this);
     original->setChecked(true);
     layout->addWidget(original);
+    connect(original, &QAbstractButton::clicked, this, &Selector::SelectionChanged);
 
     for (const auto& mod : mods) {
         if (mod.wide) {
@@ -120,6 +121,7 @@ Selector::Selector(u64 title_id, const QString& selection, QWidget* parent) : QW
         button->setEnabled(Supported(mod));
         button->setChecked(button->isEnabled() && selected.contains(id));
         choices.emplace_back(id, button);
+        connect(button, &QAbstractButton::clicked, this, &Selector::SelectionChanged);
         layout->addWidget(button);
 
         QStringList details;
@@ -140,6 +142,14 @@ Selector::Selector(u64 title_id, const QString& selection, QWidget* parent) : QW
         }
     }
     layout->addStretch();
+}
+
+void Selector::RestoreSelection(const QString& selection) {
+    const auto ids = selection.split(QLatin1Char('+'), Qt::SkipEmptyParts);
+    original->setChecked(true);
+    for (const auto& [id, button] : choices) {
+        button->setChecked(button->isEnabled() && ids.contains(id));
+    }
 }
 
 bool Selector::HasMods() const {

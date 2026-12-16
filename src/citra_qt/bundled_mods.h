@@ -33,8 +33,13 @@ public:
     Selector(u64 title_id, const QString& selection, QWidget* parent);
     bool HasMods() const;
     QString Selection() const;
+    void RestoreSelection(const QString& selection);
+
+signals:
+    void SelectionChanged();
 
 private:
+    QAbstractButton* original;
     std::vector<std::pair<QString, QAbstractButton*>> choices;
 };
 

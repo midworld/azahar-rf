@@ -25,6 +25,8 @@ ConfigureLayout::ConfigureLayout(bool is_powered_on, QWidget* parent)
 #endif
     SetupPerGameUI();
     SetConfiguration();
+    connect(ui->toggle_wide_top_screen, &QCheckBox::clicked, this,
+            [this] { emit WideChanged(ui->toggle_wide_top_screen->isChecked()); });
 
     ui->large_screen_proportion->setEnabled(
         (Settings::values.layout_option.GetValue() == Settings::LayoutOption::LargeScreen));

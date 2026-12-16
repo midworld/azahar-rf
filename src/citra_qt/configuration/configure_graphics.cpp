@@ -367,6 +367,7 @@ void ConfigureGraphics::SetPhysicalDeviceComboVisibility(int index) {
 
     // Resolve the pending choice, including an inherited API absent from this build.
     effective_api = Settings::ResolveGraphicsAPI(effective_api);
+    emit VulkanChanged(effective_api == Settings::GraphicsAPI::Vulkan);
     const bool is_software = effective_api == Settings::GraphicsAPI::Software;
     ui->hw_renderer_group->setEnabled(!is_software);
     ui->toggle_disk_shader_cache->setEnabled(!is_software && ui->toggle_hw_shader->isChecked());

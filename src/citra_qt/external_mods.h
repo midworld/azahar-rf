@@ -12,11 +12,18 @@ class QLabel;
 class QPushButton;
 class QTreeWidget;
 
+namespace QtBundledMods {
+class Selector;
+}
+
 class ExternalMods final : public QWidget {
     Q_OBJECT
 
 public:
-    ExternalMods(u64 title_id, const QString& selection, QWidget* parent);
+    ExternalMods(u64 title_id, const QString& selection, QtBundledMods::Selector& selector,
+                 QWidget* parent);
+    void SetWide(bool enabled);
+    void SetVulkan(bool enabled);
     QString Selection() const;
     bool ApplyFileChanges();
     static QString ForBoot(u64 title_id, const QString& selection);
@@ -27,7 +34,15 @@ private:
     void Populate(const QString& selection);
     void Move(int offset);
     void UpdateButtons();
-    void UpdateControls();
+    bool UpdateControls(bool enabling = false);
+    bool ConfirmConflicts(const QStringList& warnings, bool applying = false);
+
+    const u64 title_id;
+    QString bundled;
+    bool wide;
+    bool vulkan;
+    QStringList conflicts;
+    QStringList pending_warnings;
 
     const QString root;
     QTreeWidget* list;

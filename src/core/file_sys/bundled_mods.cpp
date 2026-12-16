@@ -515,6 +515,31 @@ std::vector<Info> List(u64 program_id) {
     return mods;
 }
 
+std::optional<PatchPreview> PreviewPatch(u64 program_id, const std::string& id,
+                                         const ExHeader_Header* header) {
+    std::scoped_lock lock{mutex};
+    if (root.empty() || id.empty() || id.front() == '.' ||
+        id.find_first_of("/\\") != std::string::npos) {
+        return std::nullopt;
+    }
+    const auto dir = fmt::format("{}{:016X}/{}/", root, BaseTitleId(program_id), id);
+    std::string text;
+    if (!ReadWholeFile(dir + "mod.ini", text)) {
+        return std::nullopt;
+    }
+    const auto entries = ReadIni(text);
+    const auto info = ReadInfo(id, entries);
+    if (!info) {
+        return std::nullopt;
+    }
+    const auto match = header ? MatchVariant(entries, ExheaderHash(*header), {}) : MatchedVariant{};
+    std::string ips;
+    if (!ReadPatch(dir, match, *info, ips)) {
+        ips.clear();
+    }
+    return PatchPreview{info->name, {ips.begin(), ips.end()}, match.matched};
+}
+
 Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> code) {
     std::scoped_lock lock{mutex};
     refresh_multiplier = 1;

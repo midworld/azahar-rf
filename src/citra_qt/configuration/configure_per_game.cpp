@@ -73,7 +73,12 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const QString
 
 #ifdef Q_OS_LINUX
     if (title_id != 0) {
-        external_tab = std::make_unique<ExternalMods>(title_id, game_config->GetExternalMods(), this);
+        external_tab = std::make_unique<ExternalMods>(title_id, game_config->GetExternalMods(),
+                                                      *mods_tab, this);
+        connect(layout_tab.get(), &ConfigureLayout::WideChanged, external_tab.get(),
+                &ExternalMods::SetWide);
+        connect(graphics_tab.get(), &ConfigureGraphics::VulkanChanged, external_tab.get(),
+                &ExternalMods::SetVulkan);
         external_tab->setEnabled(!is_powered_on);
         ui->tabWidget->addTab(external_tab.get(), tr("External Mods"));
     }
@@ -121,6 +126,7 @@ void ConfigurePerGame::ResetDefaults() {
 
 void ConfigurePerGame::HandleAcceptedEvent() {
     if (external_tab && external_tab->isEnabled() && !external_tab->ApplyFileChanges()) {
+        ui->tabWidget->setCurrentWidget(external_tab.get());
         return;
     }
     if (ui->tabWidget->currentWidget() == cheat_tab.get()) {

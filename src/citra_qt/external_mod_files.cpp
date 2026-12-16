@@ -71,7 +71,7 @@ QStringList Contents(const QDir& dir, bool include_empty) {
     return found;
 }
 
-QString DisplayName(const QDir& dir) {
+QString DisplayName(const QDir& dir, bool importing) {
     QFile name(dir.filePath(QStringLiteral("mod_name.txt")));
     const QFileInfo info(name);
     if (!info.isSymLink() && info.isFile() && name.open(QIODevice::ReadOnly)) {
@@ -80,7 +80,32 @@ QString DisplayName(const QDir& dir) {
             return text;
         }
     }
-    return dir.dirName();
+    const auto leaf = dir.dirName();
+    // Preserve a useful label when a release is packaged as Name/luma/titles/<id>
+    // or Name/citra. The managed directory ID remains independent of this label.
+    if (importing) {
+        const QStringList generic{QStringLiteral("citra"), QStringLiteral("3ds"),
+                                  QStringLiteral("azahar"), QStringLiteral("exefs"),
+                                  QStringLiteral("romfs"), QStringLiteral("mod"),
+                                  QStringLiteral("mods")};
+        const bool title =
+            QRegularExpression(QStringLiteral("^[a-fA-F0-9]{16}$")).match(leaf).hasMatch();
+        QDir parent(dir);
+        if ((title || generic.contains(leaf.toLower())) && parent.cdUp()) {
+            if (title && parent.path().endsWith(QStringLiteral("/luma/titles"),
+                                                 Qt::CaseInsensitive)) {
+                parent.cdUp();
+                parent.cdUp();
+            }
+            const auto name = parent.dirName();
+            const QStringList shared{QStringLiteral("download"), QStringLiteral("downloads"),
+                                     QStringLiteral("documents")};
+            if (!name.isEmpty() && !shared.contains(name.toLower())) {
+                return title ? name : QStringLiteral("%1 (%2)").arg(name, leaf);
+            }
+        }
+    }
+    return leaf;
 }
 
 bool Usable(const QDir& dir) {
@@ -176,7 +201,7 @@ static bool CopyMod(const QDir& from, const QDir& to) {
         }
     }
     QFile label(to.filePath(QStringLiteral("mod_name.txt")));
-    const auto bytes = DisplayName(from).toUtf8();
+    const auto bytes = DisplayName(from, true).toUtf8();
     return !parts.empty() && label.open(QIODevice::NewOnly | QIODevice::WriteOnly) &&
            label.write(bytes) == bytes.size() && label.flush() && Usable(to);
 }

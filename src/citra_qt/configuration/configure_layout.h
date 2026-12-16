@@ -33,6 +33,9 @@ public:
 
     void SetupPerGameUI();
 
+signals:
+    void WideChanged(bool enabled);
+
 private:
     void updateShaders(Settings::StereoRenderOption stereo_option);
     void updateTextureFilter(int index);

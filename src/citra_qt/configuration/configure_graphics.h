@@ -33,6 +33,9 @@ public:
 
     void UpdateBackgroundColorButton(const QColor& color);
 
+signals:
+    void VulkanChanged(bool enabled);
+
 private:
     void SetupPerGameUI();
     void SetPhysicalDeviceComboVisibility(int index);
