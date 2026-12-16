@@ -1173,6 +1173,15 @@ void System::Shutdown(bool is_deserializing) {
         custom_tex_manager.reset();
     }
     if (!is_deserializing) {
+        // A state request may still be queued or waiting for async I/O. It belongs to
+        // the stopping title, even if the next title uses the same slot number.
+        {
+            std::scoped_lock lock{signal_mutex};
+            if (current_signal == Signal::Save || current_signal == Signal::Load) {
+                current_signal = Signal::None;
+            }
+        }
+        save_state_request_status = SaveStateStatus::NONE;
         lle_modules.clear();
 #ifdef ENABLE_GDBSTUB
         GDBStub::Shutdown();

@@ -97,6 +97,7 @@ public:
 
 signals:
     void GameChosen(const QString& game_path);
+    void SaveStateChosen(const QString& game_path, u64 program_id, u32 slot);
     void ShouldCancelWorker();
     void OpenFolderRequested(u64 program_id, GameListOpenTarget target);
     void CreateShortcut(u64 program_id, const std::string& game_path,

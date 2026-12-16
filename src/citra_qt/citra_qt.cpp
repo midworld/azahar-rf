@@ -1241,6 +1241,7 @@ void GMainWindow::ConnectAppEvents() {
 
 void GMainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::GameChosen, this, &GMainWindow::OnGameListLoadFile);
+    connect(game_list, &GameList::SaveStateChosen, this, &GMainWindow::OnGameListLoadState);
     connect(game_list, &GameList::OpenDirectory, this, &GMainWindow::OnGameListOpenDirectory);
     connect(game_list, &GameList::OpenFolderRequested, this, &GMainWindow::OnGameListOpenFolder);
     connect(game_list, &GameList::RemovePlayTimeRequested, this,
@@ -1683,7 +1684,7 @@ bool GMainWindow::LoadROM(const QString& filename) {
     game_title = QString::fromStdString(title);
     UpdateWindowTitle();
 
-    u64 title_id;
+    u64 title_id{};
     system.GetAppLoader().ReadProgramId(title_id);
 
     game_path = filename;
@@ -1692,7 +1693,7 @@ bool GMainWindow::LoadROM(const QString& filename) {
     return true;
 }
 
-void GMainWindow::BootGame(const QString& filename) {
+void GMainWindow::BootGame(const QString& filename, std::optional<StartupState> state) {
     if (emu_thread) {
         ShutdownGame();
         if (emu_thread) {
@@ -1755,6 +1756,13 @@ void GMainWindow::BootGame(const QString& filename) {
     u64 title_id{0};
     Loader::ResultStatus res =
         loader ? loader->ReadProgramId(title_id) : Loader::ResultStatus::Error;
+
+    if (state && (!loader || res != Loader::ResultStatus::Success ||
+                  title_id != state->title_id || !loader->SupportsSaveStates())) {
+        QMessageBox::warning(this, tr("Savestates"),
+                             tr("The selected application no longer matches this save state."));
+        return;
+    }
 
     if (Loader::ResultStatus::Success == res) {
         // Load per game settings
@@ -1851,6 +1859,19 @@ void GMainWindow::BootGame(const QString& filename) {
     connect(emu_thread.get(), &EmuThread::HideLoadingScreen, loading_screen,
             &LoadingScreen::OnLoadComplete);
 
+    qRegisterMetaType<Core::System::ResultStatus>("Core::System::ResultStatus");
+    qRegisterMetaType<std::string>("std::string");
+    connect(emu_thread.get(), &EmuThread::ErrorThrown, this, &GMainWindow::OnCoreError);
+
+    // The request lives on this call's stack. Do not queue it during a file dialog,
+    // a cancelled game change, a deferred shutdown or an unsuccessful LoadROM.
+    if (state) {
+        if (game_title_id != state->title_id || movie.GetCurrentMovieID() != 0 ||
+            !system.SendSignal(Core::System::Signal::Load, state->slot)) {
+            QMessageBox::warning(this, tr("Savestates"),
+                                 tr("The save state could not be queued. Starting normally."));
+        }
+    }
     emu_thread->start();
 
     // Update the GUI
@@ -2119,6 +2140,36 @@ void GMainWindow::UpdateSaveStates() {
 void GMainWindow::OnGameListLoadFile(QString game_path) {
     if (ConfirmChangeGame()) {
         BootGame(game_path);
+    }
+}
+
+void GMainWindow::OnGameListLoadState(const QString& path, u64 title_id, u32 slot) {
+    if (movie_record_on_start || movie_playback_on_start) {
+        QMessageBox::warning(this, tr("Savestates"),
+                             tr("Close the pending movie session before starting from a save state."));
+        return;
+    }
+    if (title_id == 0 || slot >= Core::SaveStateSlotCount) {
+        return;
+    }
+    // A file can change while the menu or a confirmation dialog is open. Check before
+    // asking to switch games and again before stopping the running title.
+    const auto can_load = [this, title_id, slot] {
+        const auto info = Core::GetSaveStateInfo(title_id, 0, slot);
+        if (info.slot != slot) {
+            QMessageBox::warning(this, tr("Savestates"),
+                                 tr("This save state is no longer available."));
+            return false;
+        }
+        if (info.status == Core::SaveStateInfo::ValidationStatus::BuildMismatch) {
+            QMessageBox::warning(this, tr("Savestate version mismatch"),
+                                 tr("This save state requires a different Azahar version."));
+            return false;
+        }
+        return true;
+    };
+    if (can_load() && ConfirmChangeGame() && ConfirmStateLoad(true) && can_load()) {
+        BootGame(path, StartupState{title_id, slot});
     }
 }
 
@@ -2907,10 +2958,6 @@ void GMainWindow::OnResumeGame(bool first_start) {
     emu_thread->SetRunning(true);
     system.frame_limiter.SetFrameAdvancing(false);
     graphics_api_button->setEnabled(false);
-    qRegisterMetaType<Core::System::ResultStatus>("Core::System::ResultStatus");
-    qRegisterMetaType<std::string>("std::string");
-    connect(emu_thread.get(), &EmuThread::ErrorThrown, this, &GMainWindow::OnCoreError);
-
     UpdateMenuState();
 
     play_time_manager->SetProgramId(game_title_id);
@@ -3289,17 +3336,31 @@ void GMainWindow::OnLoadState() {
     QAction* action = qobject_cast<QAction*>(sender());
     ASSERT(action);
 
-    if (UISettings::values.save_state_warning) {
-        QMessageBox::warning(
-            this, tr("Savestates"),
-            tr("Warning: Savestates are NOT a replacement for in-application saves, "
-               "and are not meant to be reliable.\n\nUse at your own risk!"));
-        UISettings::values.save_state_warning = false;
-        config->Save();
+    if (ConfirmStateLoad(false)) {
+        system.SendSignal(Core::System::Signal::Load, action->data().toUInt());
+        system.frame_limiter.AdvanceFrame();
     }
+}
 
-    system.SendSignal(Core::System::Signal::Load, action->data().toUInt());
-    system.frame_limiter.AdvanceFrame();
+bool GMainWindow::ConfirmStateLoad(bool starting_game) {
+    if (!UISettings::values.save_state_warning) {
+        return true;
+    }
+    QMessageBox::StandardButtons buttons = QMessageBox::Ok;
+    if (starting_game) {
+        buttons |= QMessageBox::Cancel;
+    }
+    const auto answer = QMessageBox::warning(
+        this, tr("Savestates"),
+        tr("Warning: Savestates are NOT a replacement for in-application saves, "
+           "and are not meant to be reliable.\n\nUse at your own risk!"),
+        buttons);
+    if (answer != QMessageBox::Ok) {
+        return false;
+    }
+    UISettings::values.save_state_warning = false;
+    config->Save();
+    return true;
 }
 
 void GMainWindow::OnConfigure() {

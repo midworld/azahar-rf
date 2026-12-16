@@ -5,6 +5,7 @@
 #include <iostream>
 #include <QActionGroup>
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -44,6 +45,7 @@
 #include "core/file_sys/archive_source_sd_savedata.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/fs/archive.h"
+#include "core/savestate.h"
 #include "qcursor.h"
 
 // On Mac OS X, the Return key does not trigger the activation signal for some reason. Fix it.
@@ -756,6 +758,32 @@ void ForEachVulkanCacheFile(u64 program_id, auto func) {
 void GameList::AddGamePopup(QMenu& context_menu, const QString& path, const QString& name,
                             u64 program_id, u64 extdata_id, Service::FS::MediaType media_type,
                             bool can_insert) {
+    // A fresh launch uses ordinary states. Movie-specific slots belong to the running
+    // movie and are listed separately by GMainWindow::UpdateSaveStates.
+    auto* states = context_menu.addMenu(tr("Start from Save State"));
+    if (program_id != 0) {
+        for (const auto& state : Core::ListSaveStates(program_id, 0)) {
+            if (state.slot >= Core::SaveStateSlotCount) {
+                continue;
+            }
+            const auto slot = state.slot == 0 ? tr("Quick Save") : tr("Slot %1").arg(state.slot);
+            const auto time = QDateTime::fromSecsSinceEpoch(state.time)
+                                  .toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"));
+            const auto label = tr("%1 — %2").arg(slot, time);
+            if (state.status == Core::SaveStateInfo::ValidationStatus::BuildMismatch) {
+                states->addAction(tr("%1 (incompatible version)").arg(label))->setEnabled(false);
+                continue;
+            }
+            auto* action = states->addAction(label);
+            connect(action, &QAction::triggered, this, [this, path, program_id, slot = state.slot] {
+                emit SaveStateChosen(path, program_id, slot);
+            });
+        }
+    }
+    if (states->isEmpty()) {
+        states->addAction(tr("No save states"))->setEnabled(false);
+    }
+    context_menu.addSeparator();
     QAction* favorite = context_menu.addAction(tr("Favorite"));
     bool is_inserted =
         can_insert && UISettings::values.inserted_cartridge.GetValue() == path.toStdString();

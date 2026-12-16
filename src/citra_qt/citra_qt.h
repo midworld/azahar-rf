@@ -6,6 +6,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 #ifdef __unix__
@@ -201,7 +202,12 @@ private:
     void AllowOSSleep();
 
     bool LoadROM(const QString& filename);
-    void BootGame(const QString& filename);
+    struct StartupState {
+        u64 title_id;
+        u32 slot;
+    };
+    bool ConfirmStateLoad(bool starting_game);
+    void BootGame(const QString& filename, std::optional<StartupState> state = std::nullopt);
     void ShutdownGame();
 
 #ifdef ENABLE_DISCORD_RPC
@@ -269,6 +275,7 @@ private slots:
     void OnLoadState();
     /// Called whenever a user selects a game in the game list widget.
     void OnGameListLoadFile(QString game_path);
+    void OnGameListLoadState(const QString& path, u64 title_id, u32 slot);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target);
     void OnGameListRemovePlayTimeData(u64 program_id);
     void OnGameListCreateShortcut(u64 program_id, const std::string& game_path,
