@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <memory>
 #include <utility>
+#include <QCheckBox>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
@@ -12,12 +13,14 @@
 #include <QMessageBox>
 #include <QSlider>
 #include <QTimer>
+#include "citra_qt/configuration/combo_buttons.h"
 #include "citra_qt/configuration/config.h"
 #include "citra_qt/configuration/configure_input.h"
 #include "citra_qt/configuration/configure_motion_touch.h"
 #include "citra_qt/uisettings.h"
 #include "common/param_package.h"
 #include "core/core.h"
+#include "core/frontend/controller_swap.h"
 #include "ui_configure_input.h"
 
 enum class AnalogSubButtons {
@@ -73,6 +76,16 @@ ConfigureInput::ConfigureInput(Core::System& _system, QWidget* parent)
     : QWidget(parent), system(_system), ui(std::make_unique<Ui::ConfigureInput>()),
       timeout_timer(std::make_unique<QTimer>()), poll_timer(std::make_unique<QTimer>()) {
     ui->setupUi(this);
+    const auto combo = Input::ButtonCombo::selected.load();
+    for (const auto& choice : QtCombo::choices) {
+        auto* box = new QCheckBox(QString::fromLatin1(choice.label), this);
+        box->setObjectName(QStringLiteral("combo_%1").arg(choice.id));
+        box->setChecked(combo & Input::ButtonCombo::Bit(choice.button));
+        box->setToolTip(ui->comboLabel->toolTip());
+        ui->comboButtons->addWidget(box);
+        combo_buttons.push_back(box);
+    }
+    ui->swapStickDpad->setChecked(Input::swap_left_stick_dpad.load());
     setFocusPolicy(Qt::ClickFocus);
 
     for (const auto& profile : Settings::values.input_profiles) {
@@ -448,6 +461,14 @@ void ConfigureInput::ApplyConfiguration() {
 }
 
 void ConfigureInput::ApplyProfile() {
+    u32 combo = 0;
+    for (std::size_t i = 0; i < combo_buttons.size(); ++i) {
+        if (combo_buttons[i]->isChecked()) {
+            combo |= Input::ButtonCombo::Bit(QtCombo::choices[i].button);
+        }
+    }
+    Input::ButtonCombo::selected = combo;
+    Input::swap_left_stick_dpad = ui->swapStickDpad->isChecked();
     Settings::values.current_input_profile_index = ui->profile->currentIndex();
 }
 
@@ -579,7 +600,15 @@ void ConfigureInput::LoadConfiguration() {
     UpdateButtonLabels();
 }
 
+void ConfigureInput::ResetControllerOptions() {
+    ui->swapStickDpad->setChecked(false);
+    for (auto* box : combo_buttons) {
+        box->setChecked(false);
+    }
+}
+
 void ConfigureInput::RestoreDefaults() {
+    ResetControllerOptions();
     for (int button_id = 0; button_id < Settings::NativeButton::NumButtons; button_id++) {
         buttons_param[button_id] = Common::ParamPackage{
             InputCommon::GenerateKeyboardParam(QtConfig::default_buttons[button_id])};
@@ -621,6 +650,7 @@ void ConfigureInput::ClearBinding(InputBinding binding) {
 }
 
 void ConfigureInput::ClearAll() {
+    ResetControllerOptions();
     for (int button_id = 0; button_id < Settings::NativeButton::NumButtons; button_id++) {
         if (button_map[button_id] && button_map[button_id]->isEnabled())
             buttons_param[button_id].Clear();

@@ -8,6 +8,7 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/frontend/button_combo.h"
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/event.h"
 #include "core/hle/kernel/shared_memory.h"
@@ -89,8 +90,11 @@ void IR_RST::UpdateCallback(std::uintptr_t user_data, s64 cycles_late) {
 
         system.Movie().HandleIrRst(state, c_stick_x, c_stick_y);
     } else {
-        state.zl.Assign(zl_button->GetStatus());
-        state.zr.Assign(zr_button->GetStatus());
+        const auto combo = Input::ButtonCombo::Sample();
+        state.zl.Assign(
+            zl_button->GetStatus() || (combo & Input::ButtonCombo::Bit(Settings::NativeButton::ZL)));
+        state.zr.Assign(
+            zr_button->GetStatus() || (combo & Input::ButtonCombo::Bit(Settings::NativeButton::ZR)));
 
         // Get current c-stick position and update c-stick direction
         float c_stick_x_f, c_stick_y_f;

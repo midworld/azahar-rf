@@ -126,6 +126,8 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
     frontend/framebuffer_layout.h
     frontend/image_interface.cpp
     frontend/image_interface.h
+    frontend/button_combo.h
+    frontend/controller_swap.h
     frontend/input.h
     hle/applets/applet.cpp
     hle/applets/applet.h

@@ -6,6 +6,7 @@
 #include "common/alignment.h"
 #include "common/settings.h"
 #include "core/core_timing.h"
+#include "core/frontend/button_combo.h"
 #include "core/hle/service/hid/hid.h"
 #include "core/hle/service/ir/extra_hid.h"
 #include "core/movie.h"
@@ -267,8 +268,11 @@ void ExtraHID::SendHIDStatus() {
         response.c_stick.c_stick_x.Assign(static_cast<u32>(C_STICK_CENTER + C_STICK_RADIUS * x));
         response.c_stick.c_stick_y.Assign(static_cast<u32>(C_STICK_CENTER + C_STICK_RADIUS * y));
         response.buttons.battery_level.Assign(0x1F);
-        response.buttons.zl_not_held.Assign(!zl->GetStatus());
-        response.buttons.zr_not_held.Assign(!zr->GetStatus());
+        const auto combo = Input::ButtonCombo::Sample();
+        response.buttons.zl_not_held.Assign(
+            !zl->GetStatus() && !(combo & Input::ButtonCombo::Bit(Settings::NativeButton::ZL)));
+        response.buttons.zr_not_held.Assign(
+            !zr->GetStatus() && !(combo & Input::ButtonCombo::Bit(Settings::NativeButton::ZR)));
         response.buttons.r_not_held.Assign(1);
         response.unknown = 0;
     }

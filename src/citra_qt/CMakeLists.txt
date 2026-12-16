@@ -72,6 +72,7 @@ add_library(citra_qt STATIC EXCLUDE_FROM_ALL
     configuration/configure_hotkeys_controller.cpp
     configuration/configure_hotkeys_controller.h
     configuration/configure_hotkeys_controller.ui
+    configuration/combo_buttons.h
     configuration/configure_input.cpp
     configuration/configure_input.h
     configuration/configure_input.ui

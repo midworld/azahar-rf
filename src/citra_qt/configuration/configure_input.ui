@@ -94,6 +94,16 @@
         <property name="leftMargin">
          <number>0</number>
         </property>
+        <item>
+         <widget class="QCheckBox" name="swapStickDpad">
+          <property name="text">
+           <string>Swap Circle Pad and D-Pad</string>
+          </property>
+          <property name="toolTip">
+           <string>Map all four D-Pad directions and the Circle Pad to controller inputs. Mixed or incomplete mappings keep both controls unchanged. Assign a shortcut in Hotkeys to switch while playing.</string>
+          </property>
+         </widget>
+        </item>
         <item alignment="Qt::AlignRight">
          <widget class="QLabel" name="label_16">
           <property name="sizePolicy">
@@ -154,6 +164,20 @@
             <string>Only the mapped controller</string>
            </property>
           </item>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="comboButtons">
+        <item>
+         <widget class="QLabel" name="comboLabel">
+          <property name="text">
+           <string>Combo Button (Hold)</string>
+          </property>
+          <property name="toolTip">
+           <string>Hold the shortcut assigned in Controller or Keyboard Hotkeys to press the selected buttons together.</string>
+          </property>
          </widget>
         </item>
        </layout>

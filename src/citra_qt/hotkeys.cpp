@@ -7,6 +7,7 @@
 #include <QtGlobal>
 #include "citra_qt/hotkeys.h"
 #include "citra_qt/uisettings.h"
+#include "core/frontend/button_combo.h"
 #include "input_common/main.h"
 
 HotkeyRegistry::HotkeyRegistry() = default;
@@ -26,7 +27,13 @@ void HotkeyRegistry::SaveHotkeys() {
     }
 }
 void HotkeyRegistry::UpdateControllerHotkey(QString name, Hotkey& hk) {
+    hk.button_device.reset();
+    hk.button_device2.reset();
+    const bool combo = name == QStringLiteral("Combo Button (Hold)");
     if (hk.controller_keyseq.isEmpty()) {
+        if (combo) {
+            Input::ButtonCombo::Bind();
+        }
         buttonMonitor.removeButton(name);
     } else {
         QStringList paramList = hk.controller_keyseq.split(QStringLiteral("||"));
@@ -37,7 +44,12 @@ void HotkeyRegistry::UpdateControllerHotkey(QString name, Hotkey& hk) {
                 hk.button_device2 =
                     Input::CreateDevice<Input::ButtonDevice>(paramList.value(1).toStdString());
             }
-            buttonMonitor.addButton(name, &hk);
+            if (combo) {
+                // HID samples this binding directly, without waiting for the UI timer.
+                Input::ButtonCombo::Bind(std::move(hk.button_device), std::move(hk.button_device2));
+            } else {
+                buttonMonitor.addButton(name, &hk);
+            }
         }
     }
 }

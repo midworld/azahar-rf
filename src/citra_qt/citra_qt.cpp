@@ -9,6 +9,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <QFileDialog>
 #include <QFutureWatcher>
 #include <QIcon>
@@ -118,6 +119,8 @@
 #include "core/file_sys/archive_extsavedata.h"
 #include "core/file_sys/archive_source_sd_savedata.h"
 #include "core/frontend/applets/default_applets.h"
+#include "core/frontend/button_combo.h"
+#include "core/frontend/controller_swap.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/fs/archive.h"
 #include "core/hle/service/nfc/nfc.h"
@@ -981,6 +984,15 @@ void GMainWindow::InitializeHotkeys() {
         connect(hotkey, &QShortcut::activated, this, function);
     };
 
+    auto* swap_pad =
+        hotkey_registry.GetHotkey(main_window, QStringLiteral("Swap Circle Pad and D-Pad"), this);
+    swap_pad->setAutoRepeat(false);
+    connect(swap_pad, &QShortcut::activated, this, [] {
+        if (!QApplication::activeModalWidget()) {
+            Input::swap_left_stick_dpad = !Input::swap_left_stick_dpad.load();
+        }
+    });
+
     connect_shortcut(QStringLiteral("Toggle Screen Layout"), &GMainWindow::ToggleScreenLayout);
     connect_shortcut(QStringLiteral("Exit Fullscreen"), [&] {
         if (emulation_running) {
@@ -1047,6 +1059,9 @@ void GMainWindow::InitializeHotkeys() {
             UpdateStatusBar();
         }
     });
+
+    hotkey_registry.SetHoldCallback(main_window, QStringLiteral("Combo Button (Hold)"),
+                                    [](bool held) { Input::ButtonCombo::keyboard_held = held; });
 
     // handle the Turbo Hold hotkey (use the same pattern for others!)
     const QString turbo_hold = QStringLiteral("Turbo Mode (Hold)");
@@ -1171,6 +1186,13 @@ bool GApplicationEventFilter::eventFilter(QObject* object, QEvent* event) {
         return true;
     }
 
+    if (hotkey_registry &&
+        (event->type() == QEvent::ApplicationDeactivate || event->type() == QEvent::WindowBlocked)) {
+        for (auto* hk : std::exchange(hotkeys_currently_held, {})) {
+            hk->hold_callback(false);
+        }
+    }
+
     if (hotkey_registry != nullptr &&
         (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
 
@@ -1179,7 +1201,10 @@ bool GApplicationEventFilter::eventFilter(QObject* object, QEvent* event) {
             auto& seq = hk->keyseq;
             if (seq.isEmpty() || !hk->hold_callback)
                 continue;
-            if (matchesKeyEvent(key, seq)) {
+            if (matchesKeyEvent(key, seq) && !QApplication::activeModalWidget()) {
+                if (key->isAutoRepeat()) {
+                    return true;
+                }
                 if (hotkeys_currently_held.insert(hk).second) {
                     hk->hold_callback(true);
                 }
@@ -4479,6 +4504,8 @@ void GMainWindow::closeEvent(QCloseEvent* event) {
     render_window->close();
     secondary_window->close();
     multiplayer_state->Close();
+    Input::ButtonCombo::Bind();
+    Input::ButtonCombo::keyboard_held = false;
     InputCommon::Shutdown();
     QWidget::closeEvent(event);
 }

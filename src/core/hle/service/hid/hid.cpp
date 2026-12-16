@@ -13,6 +13,7 @@
 #include "common/logging/log.h"
 #include "core/3ds.h"
 #include "core/core.h"
+#include "core/frontend/button_combo.h"
 #include "core/hle/ipc_helpers.h"
 #include "core/hle/kernel/event.h"
 #include "core/hle/kernel/handle_table.h"
@@ -123,6 +124,7 @@ void Module::LoadInputDevices() {
                    Settings::values.current_input_profile.buttons.begin() +
                        Settings::NativeButton::BUTTON_HID_END,
                    buttons.begin(), Input::CreateDevice<Input::ButtonDevice>);
+    controller_swap.Configure(Settings::values.current_input_profile);
     circle_pad = Input::CreateDevice<Input::AnalogDevice>(
         Settings::values.current_input_profile.analogs[Settings::NativeAnalog::CirclePad]);
     motion_device = Input::CreateDevice<Input::MotionDevice>(
@@ -204,27 +206,37 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
 
         system.Movie().HandleTouchStatus(touch_entry);
     } else {
-        state.a.Assign(buttons[A - BUTTON_HID_BEGIN]->GetStatus());
-        state.b.Assign(buttons[B - BUTTON_HID_BEGIN]->GetStatus());
-        state.x.Assign(buttons[X - BUTTON_HID_BEGIN]->GetStatus());
-        state.y.Assign(buttons[Y - BUTTON_HID_BEGIN]->GetStatus());
+        const auto combo = Input::ButtonCombo::Sample();
+        const auto button_pressed = [&](Values button) {
+            return buttons[button - BUTTON_HID_BEGIN]->GetStatus() ||
+                   (combo & Input::ButtonCombo::Bit(button));
+        };
+        state.a.Assign(button_pressed(A));
+        state.b.Assign(button_pressed(B));
+        state.x.Assign(button_pressed(X));
+        state.y.Assign(button_pressed(Y));
         state.right.Assign(buttons[Right - BUTTON_HID_BEGIN]->GetStatus());
         state.left.Assign(buttons[Left - BUTTON_HID_BEGIN]->GetStatus());
         state.up.Assign(buttons[Up - BUTTON_HID_BEGIN]->GetStatus());
         state.down.Assign(buttons[Down - BUTTON_HID_BEGIN]->GetStatus());
-        state.l.Assign(buttons[L - BUTTON_HID_BEGIN]->GetStatus());
-        state.r.Assign(buttons[R - BUTTON_HID_BEGIN]->GetStatus());
-        state.start.Assign(buttons[Start - BUTTON_HID_BEGIN]->GetStatus());
-        state.select.Assign(buttons[Select - BUTTON_HID_BEGIN]->GetStatus());
+        state.l.Assign(button_pressed(L));
+        state.r.Assign(button_pressed(R));
+        state.start.Assign(button_pressed(Start));
+        state.select.Assign(button_pressed(Select));
         state.debug.Assign(buttons[Debug - BUTTON_HID_BEGIN]->GetStatus());
         state.gpio14.Assign(buttons[Gpio14 - BUTTON_HID_BEGIN]->GetStatus());
 
+        auto [circle_pad_x_f, circle_pad_y_f] = circle_pad->GetStatus();
+        const auto pad = controller_swap.Route(
+            {state.right != 0, state.left != 0, state.up != 0, state.down != 0}, circle_pad_x_f,
+            circle_pad_y_f);
+        state.right.Assign(pad.right);
+        state.left.Assign(pad.left);
+        state.up.Assign(pad.up);
+        state.down.Assign(pad.down);
+
         const InputOverride input = GetInputOverride();
         state.hex |= input.buttons;
-
-        // Get current circle pad position and update circle pad direction
-        float circle_pad_x_f, circle_pad_y_f;
-        std::tie(circle_pad_x_f, circle_pad_y_f) = circle_pad->GetStatus();
 
         // xperia64: 0x9A seems to be the calibrated limit of the circle pad
         // Verified by using Input Redirector with very large-value digital inputs

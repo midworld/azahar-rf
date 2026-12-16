@@ -9,12 +9,14 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 #include <QKeySequence>
 #include <QWidget>
 #include "common/param_package.h"
 #include "common/settings.h"
 #include "input_common/main.h"
 
+class QCheckBox;
 class QKeyEvent;
 class QLabel;
 class QPushButton;
@@ -128,6 +130,7 @@ private:
 
     /// Restore all buttons to their default values.
     void RestoreDefaults();
+    void ResetControllerOptions();
     /// Clear all input configuration
     void ClearAll();
 
@@ -141,6 +144,8 @@ private:
 
     /// The key code of the previous state of the key being currently bound.
     int previous_key_code;
+
+    std::vector<QCheckBox*> combo_buttons;
 
     /// Stop polling
     void StopPolling();

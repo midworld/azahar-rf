@@ -17,6 +17,7 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/frontend/controller_swap.h"
 #include "core/frontend/input.h"
 #include "core/hle/service/service.h"
 #include "network/artic_base/artic_base_client.h"
@@ -409,6 +410,7 @@ private:
     std::array<std::unique_ptr<Input::ButtonDevice>, Settings::NativeButton::NUM_BUTTONS_HID>
         buttons;
     std::unique_ptr<Input::AnalogDevice> circle_pad;
+    Input::ControllerSwap controller_swap;
     std::unique_ptr<Input::MotionDevice> motion_device;
     std::unique_ptr<Input::TouchDevice> controller_touch_device;
     std::unique_ptr<Input::TouchDevice> touch_device;

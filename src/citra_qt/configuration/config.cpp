@@ -8,6 +8,7 @@
 #include <QSettings>
 #include <QVariant>
 #include <QVector>
+#include "citra_qt/configuration/combo_buttons.h"
 #include "citra_qt/configuration/config.h"
 #ifdef ENABLE_QT_RF_SCREEN_FILTERS
 #include "citra_qt/configuration/shader_preset.h"
@@ -15,6 +16,7 @@
 #include "citra_qt/setting_qkeys.h"
 #include "common/file_util.h"
 #include "common/settings.h"
+#include "core/frontend/controller_swap.h"
 #include "core/hle/service/service.h"
 #include "input_common/main.h"
 #include "input_common/udp/client.h"
@@ -65,6 +67,7 @@ const std::vector<UISettings::Shortcut> QtConfig::default_hotkeys{ {
      {QStringLiteral("Audio Volume Down"),        QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Audio Volume Up"),          QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Capture Screenshot"),       QStringLiteral("Main Window"), {QStringLiteral("Ctrl+P"), QStringLiteral(""), Qt::ApplicationShortcut}},
+     {QStringLiteral("Combo Button (Hold)"),      QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Configure"),                QStringLiteral("Main Window"), {QStringLiteral("Ctrl+,"), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Configure Current Application"),        QStringLiteral("Main Window"), {QStringLiteral("Ctrl+."), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Continue/Pause Emulation"), QStringLiteral("Main Window"), {QStringLiteral("F4"),     QStringLiteral(""), Qt::ApplicationShortcut}},
@@ -97,6 +100,7 @@ const std::vector<UISettings::Shortcut> QtConfig::default_hotkeys{ {
      {QStringLiteral("Rotate Screens Upright"),   QStringLiteral("Main Window"), {QStringLiteral("F8"),     QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Save to Oldest Non-Quicksave Slot"),  QStringLiteral("Main Window"), {QStringLiteral("Ctrl+C"), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Stop Emulation"),           QStringLiteral("Main Window"), {QStringLiteral("F5"),     QStringLiteral(""), Qt::ApplicationShortcut}},
+     {QStringLiteral("Swap Circle Pad and D-Pad"), QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Swap Screens"),             QStringLiteral("Main Window"), {QStringLiteral("F9"),     QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Toggle 3D"),                QStringLiteral("Main Window"), {QStringLiteral("Ctrl+3"), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Toggle Custom Textures"),   QStringLiteral("Main Window"), {QStringLiteral("F7"),     QStringLiteral(""), Qt::ApplicationShortcut}},
@@ -374,6 +378,21 @@ void QtConfig::ReadCameraValues() {
 void QtConfig::ReadControlValues() {
     qt_config->beginGroup(QStringLiteral("Controls"));
 
+    const auto combo_ids = ReadSetting(QStringLiteral("combo_button_buttons"), QString{})
+                               .toString()
+                               .split(QLatin1Char(','));
+    u32 combo = 0;
+    for (const auto& id : combo_ids) {
+        const int value = id.toInt();
+        for (const auto& choice : QtCombo::choices) {
+            if (choice.id == value) {
+                combo |= Input::ButtonCombo::Bit(choice.button);
+            }
+        }
+    }
+    Input::ButtonCombo::selected = combo;
+    Input::swap_left_stick_dpad =
+        ReadSetting(QStringLiteral("swap_left_stick_dpad"), false).toBool();
     ReadBasicSetting(Settings::values.use_artic_base_controller);
 
     UISettings::values.controller_hotkey_maptype = static_cast<Settings::InputMappingType>(
@@ -1076,6 +1095,16 @@ void QtConfig::SaveCameraValues() {
 void QtConfig::SaveControlValues() {
     qt_config->beginGroup(QStringLiteral("Controls"));
 
+    QStringList combo_ids;
+    const auto combo = Input::ButtonCombo::selected.load();
+    for (const auto& choice : QtCombo::choices) {
+        if (combo & Input::ButtonCombo::Bit(choice.button)) {
+            combo_ids.append(QString::number(choice.id));
+        }
+    }
+    WriteSetting(QStringLiteral("combo_button_buttons"), combo_ids.join(QStringLiteral(", ")),
+                 QString{});
+    WriteSetting(QStringLiteral("swap_left_stick_dpad"), Input::swap_left_stick_dpad.load(), false);
     WriteBasicSetting(Settings::values.use_artic_base_controller);
     WriteSetting(Settings::QKeys::controller_hotkey_maptype,
                  static_cast<int>(UISettings::values.controller_hotkey_maptype.GetValue()),
