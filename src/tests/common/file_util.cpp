@@ -9,6 +9,7 @@
 #include <istream>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -255,9 +256,13 @@ TEST_CASE("Save slots tolerate read-only SetSize without changing data",
 }
 
 TEST_CASE("Z3DSReadIOFile concurrent OpenCopy over dup'd fd:// handles", "[common]") {
-    const auto dir = std::filesystem::temp_directory_path() / "azahar_test_z3ds_dup_fd";
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("azahar_test_z3ds_dup_fd_" + std::to_string(std::random_device{}()));
+    REQUIRE(std::filesystem::create_directory(dir));
+    SCOPE_EXIT({
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    });
     const std::string path = (dir / "sample.zcci").string();
 
     constexpr std::size_t TOTAL_SIZE = 512 * 1024;
@@ -391,8 +396,6 @@ TEST_CASE("Z3DSReadIOFile concurrent OpenCopy over dup'd fd:// handles", "[commo
         ::close(raw_fd);
 #endif
     }
-
-    std::filesystem::remove_all(dir);
 }
 
 #if defined(__APPLE__)
