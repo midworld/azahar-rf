@@ -17,6 +17,9 @@ constexpr char help_string[] =
     "-g, --gdbport [port]        Enable gdb stub on the given port\n"
     "-h, --help                  Display this help and exit\n"
     "-i, --install [path]        Install a CIA file at the given path\n"
+#if defined(__linux__) && !defined(__ANDROID__)
+    "    --rf-menu                  Open the game's mod settings before launch\n"
+#endif
     "-p, --movie-play [path]     Play a TAS movie located at the given path\n"
     "-r, --movie-record [path]   Record a TAS movie to the given file path\n"
     "-a, --movie-record-author [author]   Set the author for the recorded TAS movie (to be used "

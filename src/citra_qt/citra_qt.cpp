@@ -297,6 +297,7 @@ GMainWindow::GMainWindow(Core::System& system_)
 
     QStringList args = QApplication::arguments();
     QString game_path;
+    bool choose_mods = false;
     std::optional<bool> fullscreen_override;
     for (int i = 1; i < args.size(); ++i) {
         // Preserves drag/drop functionality
@@ -305,6 +306,12 @@ GMainWindow::GMainWindow(Core::System& system_)
             break;
         }
 
+#ifdef Q_OS_LINUX
+        if (args[i] == QStringLiteral("--rf-menu")) {
+            choose_mods = true;
+            continue;
+        }
+#endif
         // Dump video
         if (args[i] == QStringLiteral("--dump-video") || args[i] == QStringLiteral("-d")) {
             if (i >= args.size() - 1 || args[i + 1].startsWith(QChar::fromLatin1('-'))) {
@@ -572,7 +579,7 @@ GMainWindow::GMainWindow(Core::System& system_)
 #endif
 
     if (!game_path.isEmpty()) {
-        BootGame(game_path);
+        BootGame(game_path, std::nullopt, choose_mods);
     }
 }
 
@@ -1704,7 +1711,8 @@ bool GMainWindow::LoadROM(const QString& filename) {
     return true;
 }
 
-void GMainWindow::BootGame(const QString& filename, std::optional<StartupState> state) {
+void GMainWindow::BootGame(const QString& filename, std::optional<StartupState> state,
+                           bool choose_mods) {
     if (emu_thread) {
         ShutdownGame();
         if (emu_thread) {
@@ -1782,6 +1790,9 @@ void GMainWindow::BootGame(const QString& filename, std::optional<StartupState> 
             title_id == 0 ? name : fmt::format("{:016X}", title_id);
         LOG_INFO(Frontend, "Loading per application config file for title {}", config_file_name);
         QtConfig per_game_config(config_file_name, QtConfig::ConfigType::PerGameConfig);
+        if (choose_mods && title_id != 0) {
+            QtBundledMods::ChooseBeforeBoot(title_id, per_game_config, this);
+        }
         QtBundledMods::PrepareForBoot(title_id, per_game_config.GetBundledMods(),
                                       per_game_config.GetExternalMods());
     }

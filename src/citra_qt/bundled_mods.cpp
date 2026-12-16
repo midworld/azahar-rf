@@ -4,15 +4,23 @@
 
 #include <algorithm>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRadioButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QStringList>
+#include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include "citra_qt/bundled_mods.h"
+#include "citra_qt/configuration/config.h"
 #include "citra_qt/external_mods.h"
 #include "core/file_sys/bundled_mods.h"
 #include "core/frontend/dual_refresh.h"
@@ -99,6 +107,86 @@ void PrepareForBoot(u64 title_id, const QString& selection, const QString& exter
     }
 }
 
+void ChooseBeforeBoot(u64 title_id, QtConfig& config, QWidget* parent) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("RF Mods"));
+    // Direct launchers on handhelds can report desktop pixel dimensions at 1x DPI.
+    // Scale only this dialog. Keep the Qt desktop properties window unchanged.
+    const auto size = parent->screen()->availableGeometry().size();
+    const int unit = std::clamp(std::min(size.width() / 62, size.height() / 38), 12, 28);
+    dialog.setStyleSheet(
+        QStringLiteral("QWidget { font-size: %1px; }"
+                       "QRadioButton, QCheckBox, QPushButton, QComboBox { min-height: 2em; }"
+                       "QRadioButton::indicator, QCheckBox::indicator { width: 1em; height: 1em; }"
+                       "QTabBar::tab { padding: 0.5em 0.6em; }")
+            .arg(unit));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(4, 4, 4, 4);
+    auto* tabs = new QTabWidget(&dialog);
+    layout->addWidget(tabs);
+    const auto page = [tabs](QWidget* widget, const QString& title) {
+        auto* scroll = new QScrollArea(tabs);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(widget);
+        tabs->addTab(scroll, title);
+    };
+
+    auto* built_in = new Selector(title_id, config.GetBundledMods(), tabs);
+    auto* external = new ExternalMods(title_id, config.GetExternalMods(), *built_in, tabs);
+    page(built_in, Selector::tr("Mods"));
+    page(external, Selector::tr("External Mods"));
+
+    auto& wide = Settings::values.wide_top_screen;
+    auto* aspect = new QComboBox(tabs);
+    aspect->addItems({Selector::tr("Use global layout"), Selector::tr("Original aspect"),
+                      Selector::tr("16:9 top screen")});
+    aspect->setCurrentIndex(wide.UsingGlobal() ? 0 : (wide.GetValue() ? 2 : 1));
+    aspect->setEnabled(Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::Vulkan);
+    tabs->setCornerWidget(aspect);
+    QObject::connect(aspect, &QComboBox::currentIndexChanged, external, [external, &wide](int i) {
+        external->SetWide(i == 0 ? wide.GetValue(true) : i == 2);
+    });
+
+    auto* buttons = new QDialogButtonBox(&dialog);
+    auto* play = buttons->addButton(Selector::tr("Save and play"), QDialogButtonBox::AcceptRole);
+    play->setDefault(true);
+    for (auto* option : built_in->findChildren<QRadioButton*>()) {
+        if (option->isChecked() && option->isEnabled()) {
+            option->setFocus();
+            break;
+        }
+    }
+    buttons->addButton(Selector::tr("Discard and play"), QDialogButtonBox::RejectRole);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (!external->ApplyFileChanges()) {
+            tabs->setCurrentIndex(1);
+            return;
+        }
+        if (built_in->HasMods() && built_in->CanSave()) {
+            config.SetBundledMods(built_in->Selection());
+        }
+        config.SetExternalMods(external->Selection());
+        if (aspect->isEnabled()) {
+            const int i = aspect->currentIndex();
+            wide.SetGlobal(i == 0);
+            if (i != 0) {
+                wide.SetValue(i == 2);
+            }
+        }
+        config.Save();
+        dialog.accept();
+    });
+    if (size.width() < 760 || size.height() < 520) {
+        dialog.setWindowState(Qt::WindowFullScreen);
+    } else {
+        dialog.resize(std::min(size.width() - 40, unit * 54),
+                      std::min(size.height() - 80, unit * 29));
+    }
+    dialog.exec();
+}
+
 void ShowNotice(QWidget* parent) {
     const auto notice = FileSys::BundledMods::TakeNotice();
     if (!notice.empty()) {
@@ -127,6 +215,12 @@ Selector::Selector(u64 title_id, const QString& selection, QWidget* parent, bool
 
     for (const auto& mod : mods) {
         if (mod.wide) {
+            auto* note = new QLabel(tr("%1 — automatic with the 16:9 top screen (Vulkan).")
+                                        .arg(QString::fromStdString(mod.name)), this);
+            note->setTextFormat(Qt::PlainText);
+            note->setWordWrap(true);
+            layout->addWidget(note);
+            has_companion = true;
             continue;
         }
         const auto id = QString::fromStdString(mod.id);
@@ -166,6 +260,10 @@ Selector::Selector(u64 title_id, const QString& selection, QWidget* parent, bool
             layout->addWidget(label);
         }
     }
+    if (!HasMods()) {
+        help->setText(tr("No built-in mods for this title. You can import external mods."));
+        original->hide();
+    }
     layout->addStretch();
     if (running) {
         confirmed_request = 1; // A new swapchain alone cannot unlock a live edit.
@@ -199,7 +297,7 @@ void Selector::RestoreSelection(const QString& selection) {
 }
 
 bool Selector::HasMods() const {
-    return !choices.empty();
+    return has_companion || !choices.empty();
 }
 
 QString Selector::Selection() const {

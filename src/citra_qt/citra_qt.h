@@ -208,7 +208,8 @@ private:
         u32 slot;
     };
     bool ConfirmStateLoad(bool starting_game);
-    void BootGame(const QString& filename, std::optional<StartupState> state = std::nullopt);
+    void BootGame(const QString& filename, std::optional<StartupState> state = std::nullopt,
+                  bool choose_mods = false);
     void ShutdownGame();
 
 #ifdef ENABLE_DISCORD_RPC

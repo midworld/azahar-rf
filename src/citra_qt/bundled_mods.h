@@ -11,11 +11,15 @@
 #include "common/common_types.h"
 
 class QAbstractButton;
+class QtConfig;
 
 namespace QtBundledMods {
 
 /// Locate the packaged assets even when no mod is selected, for save state restoration.
 void Initialize();
+
+/// Edit the same per-title choices when a launcher bypasses the Qt game list.
+void ChooseBeforeBoot(u64 title_id, QtConfig& config, QWidget* parent);
 
 /// Discard the last session's choices before reading a new title or after a failed launch.
 void Reset();
@@ -40,6 +44,7 @@ signals:
     void SelectionChanged();
 
 private:
+    bool has_companion{};
     QAbstractButton* original;
     std::vector<std::pair<QString, QAbstractButton*>> choices;
     u64 confirmed_request{};
