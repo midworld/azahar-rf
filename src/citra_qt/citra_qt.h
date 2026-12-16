@@ -58,6 +58,7 @@ class LoadingScreen;
 class MicroProfileDialog;
 #endif
 class MultiplayerState;
+class PerformanceDock;
 class ProfilerWidget;
 class QFileOpenEvent;
 template <typename>
@@ -404,6 +405,9 @@ private:
     QLabel* loading_shaders_label = nullptr;
     QLabel* artic_traffic_label = nullptr;
     QLabel* emu_speed_label = nullptr;
+#if defined(__linux__) && !defined(__ANDROID__)
+    PerformanceDock* performance = nullptr;
+#endif
     QLabel* game_fps_label = nullptr;
     QLabel* emu_frametime_label = nullptr;
     QPushButton* graphics_api_button = nullptr;

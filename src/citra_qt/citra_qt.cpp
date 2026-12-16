@@ -71,6 +71,9 @@
 #if MICROPROFILE_ENABLED
 #include "citra_qt/debugger/profiler.h"
 #endif
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "citra_qt/debugger/performance.h"
+#endif
 #include "citra_qt/debugger/registers.h"
 #include "citra_qt/debugger/wait_tree.h"
 #ifdef ENABLE_DISCORD_RPC
@@ -750,6 +753,14 @@ void GMainWindow::InitializeDebugWidgets() {
     }
 
     QMenu* debug_menu = ui->menu_View_Debugging;
+
+#if defined(__linux__) && !defined(__ANDROID__)
+    performance = new PerformanceDock(this);
+    addDockWidget(Qt::BottomDockWidgetArea, performance);
+    performance->hide();
+    debug_menu->addAction(performance->toggleViewAction());
+    connect(this, &GMainWindow::EmulationStopping, performance, &PerformanceDock::Clear);
+#endif
 
     auto* hitches = new QDockWidget(tr("Frame Hitches"), this);
     hitches->setObjectName(QStringLiteral("FrameHitches"));
@@ -4123,6 +4134,9 @@ void GMainWindow::UpdateStatusBar() {
     }
 
     auto results = system.GetAndResetPerfStats();
+#if defined(__linux__) && !defined(__ANDROID__)
+    performance->Update(results);
+#endif
 
     if (show_artic_label) {
         const bool do_mb = results.artic_transmitted >= (1000.0 * 1000.0);

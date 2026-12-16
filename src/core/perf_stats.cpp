@@ -81,8 +81,7 @@ void PerfStats::BeginSVCProcessing() {
     // over a thousand timed a second there). The few calls that process GPU commands are
     // far longer than the rest and would make such an estimate jump: that part is timed
     // every time, and kept out of what is scaled up.
-    svc_sample_interval = SVC_SAMPLE_INTERVAL;
-    svc_timed = (svc_count++ % svc_sample_interval) == 0;
+    svc_timed = (svc_count++ % SVC_SAMPLE_INTERVAL) == 0;
     if (svc_timed) {
         start_svc_time = Clock::now();
     }
@@ -90,7 +89,7 @@ void PerfStats::BeginSVCProcessing() {
 
 void PerfStats::EndSVCProcessing() {
     if (svc_timed) {
-        accumulated_svc_time += (Clock::now() - start_svc_time);
+        pending_cpu.svc += (Clock::now() - start_svc_time);
         svc_timed = false;
     }
 }
@@ -103,7 +102,7 @@ void PerfStats::BeginIPCProcessing() {
 
 void PerfStats::EndIPCProcessing() {
     if (svc_timed) {
-        accumulated_ipc_time += (Clock::now() - start_ipc_time);
+        pending_cpu.ipc += (Clock::now() - start_ipc_time);
     }
 }
 
@@ -113,10 +112,19 @@ void PerfStats::BeginGPUProcessing() {
 
 void PerfStats::EndGPUProcessing() {
     const Clock::duration taken = Clock::now() - start_gpu_time;
-    accumulated_gpu_time += taken;
+    pending_cpu.gpu += taken;
     if (svc_timed) {
-        accumulated_gpu_time_in_timed_svc += taken;
+        pending_cpu.sampled_gpu += taken;
     }
+}
+
+void PerfStats::PublishCpuTimes() {
+    std::scoped_lock lock{object_mutex};
+    published_cpu.svc += pending_cpu.svc;
+    published_cpu.ipc += pending_cpu.ipc;
+    published_cpu.gpu += pending_cpu.gpu;
+    published_cpu.sampled_gpu += pending_cpu.sampled_gpu;
+    pending_cpu = {};
 }
 
 void PerfStats::StartSwap() {
@@ -124,7 +132,9 @@ void PerfStats::StartSwap() {
 }
 
 void PerfStats::EndSwap() {
-    accumulated_swap_time += (Clock::now() - start_swap_time);
+    const auto elapsed = Clock::now() - start_swap_time;
+    std::scoped_lock lock{object_mutex};
+    pending_swap += elapsed;
 }
 
 void PerfStats::BeginSystemFrame() {
@@ -145,6 +155,13 @@ void PerfStats::EndSystemFrame() {
     accumulated_frametime += frame_time;
     last_system_frame_time = frame_time;
     system_frames += 1;
+    accumulated_svc_time += published_cpu.svc;
+    accumulated_ipc_time += published_cpu.ipc;
+    accumulated_gpu_time += published_cpu.gpu;
+    accumulated_gpu_time_in_timed_svc += published_cpu.sampled_gpu;
+    accumulated_swap_time += pending_swap;
+    published_cpu = {};
+    pending_swap = {};
 
     // TODO: Track previous frame times in a less stupid way. -OS
     previous_previous_frame_length = previous_frame_length;
@@ -203,7 +220,7 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     // The system calls that were timed stand for all of them, but for the GPU command
     // processing in them, which is timed in every call
     const auto for_all_calls = [this](Clock::duration timed) {
-        return (timed - accumulated_gpu_time_in_timed_svc) * svc_sample_interval +
+        return (timed - accumulated_gpu_time_in_timed_svc) * SVC_SAMPLE_INTERVAL +
                accumulated_gpu_time;
     };
     const Clock::duration svc_time = for_all_calls(accumulated_svc_time);

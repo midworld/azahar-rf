@@ -76,12 +76,14 @@ public:
         PerfArticEvents artic_events{};
     };
 
+    // These timing pairs and PublishCpuTimes run on the emulation thread.
     void BeginSVCProcessing();
     void EndSVCProcessing();
     void BeginIPCProcessing();
     void EndIPCProcessing();
     void BeginGPUProcessing();
     void EndGPUProcessing();
+    void PublishCpuTimes();
     void StartSwap();
     void EndSwap();
     void BeginSystemFrame();
@@ -177,7 +179,16 @@ private:
     /// BeginSVCProcessing
     static constexpr u32 SVC_SAMPLE_INTERVAL = 64;
     u32 svc_count = 0;
-    u32 svc_sample_interval = SVC_SAMPLE_INTERVAL;
+    // Keep hot-path increments local until VBlank. Only the published totals
+    // below are shared with the statistics reader.
+    struct {
+        Clock::duration svc{};
+        Clock::duration ipc{};
+        Clock::duration gpu{};
+        Clock::duration sampled_gpu{};
+    } pending_cpu, published_cpu;
+    // A GUI refresh between publication and frame completion must not consume this sample.
+    Clock::duration pending_swap{};
     bool svc_timed = false;
     /// The time of the system calls that were timed, and of requests to services in them
     Clock::time_point start_svc_time = reset_point;

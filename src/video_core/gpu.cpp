@@ -2082,6 +2082,7 @@ void GPU::FinishHeldTransfer(IdleToken) {
 }
 
 void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
+    impl->system.perf_stats->PublishCpuTimes();
     Kernel::WaitTrace::NoteVBlank(impl->system);
     // The emulated display may refresh several times as often as the 3DS's (for the built-in
     // frame-rate mod in use; the profile property raises it for tests): the game sees all of

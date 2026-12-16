@@ -313,6 +313,10 @@ target_link_libraries(citra_qt PUBLIC Boost::boost Qt6::Widgets)
 target_link_libraries(citra_qt PRIVATE nihstro-headers Qt6::Multimedia Qt6::Concurrent)
 target_link_libraries(citra_qt PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(citra_qt PRIVATE debugger/performance.cpp debugger/performance.h)
+endif()
+
 if (ENABLE_LINUX_NCE)
     target_compile_definitions(citra_qt PRIVATE CITRA_LINUX_NCE=1)
 endif()

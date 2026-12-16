@@ -68,6 +68,9 @@ public:
 };
 
 struct Values {
+#if defined(__linux__) && !defined(__ANDROID__)
+    QStringList performance_metrics{QStringLiteral("fps")};
+#endif
     QByteArray geometry;
     QByteArray state;
 
