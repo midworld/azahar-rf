@@ -379,28 +379,72 @@ public:
 
         QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
 
-        // Draw the default item (background, text, selection, etc.)
+        const auto badges = index.data(GameListItemPath::ModBadgesRole).toStringList();
+        const bool inserted = index.data(GameListItemPath::CanInsertRole).toBool() &&
+                              UISettings::values.inserted_cartridge.GetValue() ==
+                                  index.data(GameListItemPath::FullPathRole).toString().toStdString();
+        if (badges.empty() && !inserted) {
+            style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+            return;
+        }
+
+        const auto text = style->subElementRect(QStyle::SE_ItemViewItemText, &opt, opt.widget);
+        const auto cartridge = inserted ? QIcon::fromTheme(QStringLiteral("cartridge")).pixmap(24)
+                                        : QPixmap{};
+        const QSize icon_size = cartridge.size() / cartridge.devicePixelRatio();
+        const int gap = 5;
+        int right = opt.rect.right() - gap;
+        const int center = opt.rect.center().y();
+        const QRect icon(right - icon_size.width(), center - icon_size.height() / 2,
+                         icon_size.width(), icon_size.height());
+        if (!cartridge.isNull()) {
+            right = icon.left() - gap;
+        }
+        auto font = opt.font;
+        font.setBold(true);
+        font.setPixelSize(std::max(1, std::min(opt.fontMetrics.height() - 3, opt.rect.height() - 5)));
+        const QFontMetrics metrics(font);
+        const int height = std::min(metrics.height() + 2, opt.rect.height() - 1);
+        int width = 0;
+        for (const auto& badge : badges) {
+            width = std::max(width, metrics.horizontalAdvance(badge) + 2 * gap);
+        }
+        const int start = right - badges.size() * (width + gap);
+        // Hide both badges together if they would crowd out the title in a narrow column.
+        const bool show = !badges.empty() && start >= text.left() + opt.fontMetrics.height() * 3;
+        if (!show && cartridge.isNull()) {
+            style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+            return;
+        }
+        const int available = std::max(0, (show ? start : right) - text.left() - gap);
+        // QStyledItemDelegate converts newlines to Unicode line separators.
+        auto lines = opt.text.split(QChar::LineSeparator);
+        for (auto& line : lines) {
+            line = opt.fontMetrics.elidedText(line, opt.textElideMode, available);
+        }
+        opt.text = lines.join(QChar::LineSeparator);
         style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 
-        // Draw cartridge inserted icon
-        quint32 can_insert = index.data(GameListItemPath::CanInsertRole).value<quint32>();
-        QString game_path = index.data(GameListItemPath::FullPathRole).value<QString>();
-
-        bool is_inserted = can_insert && UISettings::values.inserted_cartridge.GetValue() ==
-                                             game_path.toStdString();
-
-        if (is_inserted) {
-            QPixmap pixmap = QIcon::fromTheme(QStringLiteral("cartridge")).pixmap(24);
-
-            const int margin = 12;
-            QSize pmSize = pixmap.size() / pixmap.devicePixelRatio();
-
-            QRect pmRect(opt.rect.right() - pmSize.width() - margin,
-                         opt.rect.center().y() - pmSize.height() / 2, pmSize.width(),
-                         pmSize.height());
-
-            painter->drawPixmap(pmRect, pixmap);
+        painter->save();
+        painter->setClipRect(opt.rect, Qt::IntersectClip);
+        painter->drawPixmap(icon, cartridge);
+        if (show) {
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setFont(font);
+            const bool selected = opt.state.testFlag(QStyle::State_Selected);
+            int x = start + gap;
+            for (const auto& badge : badges) {
+                const QRect rect(x, center - (height - 1) / 2, width, height);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(selected ? opt.palette.highlightedText() : opt.palette.highlight());
+                painter->drawRoundedRect(rect, 4, 4);
+                painter->setPen(selected ? opt.palette.highlight().color()
+                                         : opt.palette.highlightedText().color());
+                painter->drawText(rect, Qt::AlignCenter, badge);
+                x += width + gap;
+            }
         }
+        painter->restore();
     }
 };
 

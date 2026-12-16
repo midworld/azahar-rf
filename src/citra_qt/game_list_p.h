@@ -24,6 +24,7 @@
 #include "common/logging/log.h"
 #include "common/play_time_manager.h"
 #include "common/string_util.h"
+#include "core/file_sys/bundled_mods.h"
 #include "core/loader/smdh.h"
 
 namespace Service::FS {
@@ -161,6 +162,7 @@ public:
     static constexpr int LongTitleRole = SortRole + 5;
     static constexpr int MediaTypeRole = SortRole + 6;
     static constexpr int CanInsertRole = SortRole + 7;
+    static constexpr int ModBadgesRole = SortRole + 8;
 
     GameListItemPath() = default;
     GameListItemPath(const QString& game_path, std::span<const u8> smdh_data, u64 program_id,
@@ -172,6 +174,25 @@ public:
         setData(qulonglong(extdata_id), ExtdataIdRole);
         setData(quint32(media_type), MediaTypeRole);
         setData(quint32(can_insert), CanInsertRole);
+
+#ifdef Q_OS_LINUX
+        // Read the packaged metadata once during list population, never during painting.
+        if (program_id != 0) {
+            QStringList badges;
+            for (const auto& mod : FileSys::BundledMods::List(program_id)) {
+                if (!mod.addon && !mod.wide && (mod.fps == 60 || mod.fps == 120)) {
+                    badges << QObject::tr("%1 FPS").arg(mod.fps);
+                }
+            }
+            if (!badges.empty()) {
+                badges.removeDuplicates();
+                setData(badges, ModBadgesRole);
+                setToolTip(QObject::tr("Bundled mods: %1. Check availability and enable them "
+                                       "in Properties → Mods.")
+                               .arg(badges.join(QStringLiteral(", "))));
+            }
+        }
+#endif
 
         if (UISettings::values.game_list_icon_size.GetValue() ==
             UISettings::GameListIconSize::NoIcon) {
