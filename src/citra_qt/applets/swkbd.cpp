@@ -8,12 +8,15 @@
 #include <unordered_map>
 #include <utility>
 #include <QDialogButtonBox>
+#include <QGraphicsProxyWidget>
+#include <QGraphicsView>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QString>
 #include <QStyle>
 #include <QTimer>
@@ -95,6 +98,72 @@ std::array<QString, 4> GetLetterRows(bool uppercase) {
         uppercase ? QStringLiteral("ASDFGHJKL") : QStringLiteral("asdfghjkl"),
         uppercase ? QStringLiteral("ZXCVBNM") : QStringLiteral("zxcvbnm"),
     };
+}
+
+// Embed the real controls so pointer input and painting use the same transform.
+// A validation message or a change of symbol page can change the panel bounds.
+void InstallKeyboardLayout(QDialog& dialog, QVBoxLayout* layout) {
+    dialog.setMinimumWidth(560);
+    dialog.setLayout(layout);
+#ifdef Q_OS_LINUX
+    dialog.ensurePolished();
+    layout->activate();
+    const auto* screen = dialog.parentWidget() ? dialog.parentWidget()->screen() : dialog.screen();
+    if (!screen) {
+        return;
+    }
+    const QRect area = screen->availableGeometry();
+    // Default desktop button hints reserve space for long labels even for a single letter.
+    // Let the grid contract horizontally before reducing the font and touch target sizes.
+    if (dialog.minimumSizeHint().width() > area.width() - 16) {
+        for (auto* key : dialog.findChildren<QPushButton*>()) {
+            if (key->text().size() == 1) {
+                key->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            }
+        }
+        layout->activate();
+    }
+    const QSize required = layout->minimumSize().expandedTo(QSize(560, 0));
+    const QSize room = area.size() - QSize(16, 48 + dialog.fontMetrics().height());
+    if (required.width() <= room.width() && required.height() <= room.height()) {
+        return;
+    }
+
+    dialog.setWindowFlag(Qt::FramelessWindowHint);
+    auto* panel = new QWidget;
+    panel->setLayout(layout); // Reparent the complete layout, including the input field.
+    panel->setMinimumWidth(required.width());
+    panel->resize(required);
+    dialog.setMinimumSize(0, 0);
+    panel->setAutoFillBackground(true);
+
+    auto* view = new QGraphicsView(&dialog);
+    view->setFrameShape(QFrame::NoFrame);
+    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    view->setScene(new QGraphicsScene(view));
+    auto* proxy = view->scene()->addWidget(panel);
+    auto* outer = new QVBoxLayout(&dialog);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addWidget(view);
+    const auto fit = [&dialog, view, proxy, area] {
+        const QSizeF content = proxy->size();
+        if (content.isEmpty()) {
+            return;
+        }
+        const QSize limit = (area.size() - QSize(8, 8)).expandedTo(QSize(1, 1));
+        const qreal scale = std::min({qreal{1}, limit.width() / content.width(),
+                                      limit.height() / content.height()});
+        view->setSceneRect(proxy->boundingRect());
+        view->setTransform(QTransform::fromScale(scale, scale));
+        QRect frame(QPoint(), (content * scale).toSize());
+        frame.moveCenter(area.center());
+        dialog.setFixedSize(frame.size());
+        dialog.move(frame.topLeft());
+    };
+    QObject::connect(proxy, &QGraphicsWidget::geometryChanged, view, fit);
+    fit();
+#endif
 }
 
 std::array<QString, 4> GetNumberPadRows() {
@@ -241,7 +310,6 @@ void QtKeyboardDialog::Submit() {
 QtSoftwareKeyboardDialog::QtSoftwareKeyboardDialog(QWidget* parent, QtKeyboard* keyboard_)
     : QDialog(parent), keyboard(keyboard_) {
     setWindowTitle(tr("Software Keyboard"));
-    setMinimumWidth(560);
 
     auto* const layout = new QVBoxLayout;
     auto* const label = new QLabel(QString::fromStdString(keyboard->config.hint_text));
@@ -356,8 +424,13 @@ QtSoftwareKeyboardDialog::QtSoftwareKeyboardDialog(QWidget* parent, QtKeyboard* 
     layout->addWidget(validation_label);
     layout->addLayout(keys);
     layout->addLayout(controls);
-    setLayout(layout);
     UpdateLengthLabel();
+#ifdef Q_OS_LINUX
+    label->setWordWrap(true);
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    validation_label->setWordWrap(true);
+#endif
+    InstallKeyboardLayout(*this, layout);
     SetSelectedButton(0, 0);
     line_edit->setFocus();
 
