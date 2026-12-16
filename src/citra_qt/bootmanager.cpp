@@ -31,6 +31,7 @@
 #include "citra_qt/bootmanager.h"
 #include "citra_qt/citra_qt.h"
 #include "citra_qt/util/util.h"
+#include "common/checked.h"
 #include "common/color.h"
 #include "common/linux/performance_core_affinity.h"
 #include "common/microprofile.h"
@@ -110,6 +111,7 @@ void EmuThread::NotifyDebugMode(bool entering) {
 }
 
 void EmuThread::run() {
+    Common::Checked::SetRole(Common::Checked::Role::Emulation);
     MicroProfileOnThreadCreate("EmuThread");
 #ifdef __linux__
 #ifdef CITRA_LINUX_NCE
