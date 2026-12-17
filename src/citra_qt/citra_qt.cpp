@@ -2,7 +2,10 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <chrono>
 #include <clocale>
+#include <cmath>
+#include <cstdlib>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -25,6 +28,10 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtGui>
 #include <QtWidgets>
+#ifdef ENABLE_XCB_SECONDARY_SYNC
+#include <qpa/qplatformnativeinterface.h>
+#include <xcb/xcb.h>
+#endif
 #include <boost/algorithm/string/replace.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
@@ -4114,6 +4121,48 @@ void GMainWindow::OnStopVideoDumping() {
 }
 #endif
 
+#ifdef ENABLE_XCB_SECONDARY_SYNC
+// The Duo HUD watches the top-level X11 window. Use the same sample as the Qt
+// status bar, including in fullscreen, without resetting the counters twice.
+static void PublishHudStats(QWidget* window, double fps, double speed) {
+    if (!window || !window->isVisible() || QGuiApplication::platformName() != QStringLiteral("xcb")) {
+        return;
+    }
+    auto* connection = static_cast<xcb_connection_t*>(
+        QGuiApplication::platformNativeInterface()->nativeResourceForIntegration("connection"));
+    if (!connection) {
+        return;
+    }
+    static xcb_atom_t atom = XCB_ATOM_NONE;
+    if (!atom) {
+        constexpr char name[] = "_AZAHAR_HUD_STATS_V2";
+        const auto cookie = xcb_intern_atom(connection, 0, sizeof(name) - 1, name);
+        const std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply{
+            xcb_intern_atom_reply(connection, cookie, nullptr), &std::free};
+        if (!reply || !reply->atom) {
+            return;
+        }
+        atom = reply->atom;
+    }
+    const auto xid = static_cast<xcb_window_t>(window->winId());
+    if (std::isfinite(fps) && fps >= 0 && fps < 10000) {
+        // Linux steady_clock and Python monotonic use CLOCK_MONOTONIC.
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+        // One sample per status update. An invalid speed must not hide a valid game rate.
+        const u32 percent = std::isfinite(speed) && speed >= 0 && speed < 100
+                                ? static_cast<u32>(std::lround(speed * 100))
+                                : 0xffffffffu;
+        const u32 sample[] = {static_cast<u32>(ms), static_cast<u32>(std::lround(fps)), percent};
+        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, xid, atom, XCB_ATOM_CARDINAL,
+                            32, 3, sample);
+    } else {
+        xcb_delete_property(connection, xid, atom);
+    }
+    xcb_flush(connection);
+}
+#endif
+
 void GMainWindow::UpdateStatusBar() {
     if (!emu_thread) [[unlikely]] {
         status_bar_update_timer.stop();
@@ -4147,6 +4196,12 @@ void GMainWindow::UpdateStatusBar() {
     auto results = system.GetAndResetPerfStats();
 #if defined(__linux__) && !defined(__ANDROID__)
     performance->Update(results);
+#endif
+#ifdef ENABLE_XCB_SECONDARY_SYNC
+    if (render_window) {
+        PublishHudStats(render_window->window(), emu_thread->IsRunning() ? results.game_fps : -1.0,
+                        results.emulation_speed);
+    }
 #endif
 
     if (show_artic_label) {

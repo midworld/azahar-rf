@@ -2,6 +2,8 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <cstdlib>
+#include <string_view>
 #include <thread>
 #include <boost/asio.hpp>
 #include "common/common_types.h"
@@ -11,14 +13,23 @@
 
 namespace Core::RPC {
 
+namespace {
+boost::asio::ip::udp::endpoint ListenEndpoint() {
+    using boost::asio::ip::address_v4;
+    const char* const setting = std::getenv("AZAHAR_RPC_LOOPBACK");
+    const bool loopback = setting && std::string_view{setting} == "1";
+    return {loopback ? address_v4::loopback() : address_v4::any(), 45987};
+}
+} // namespace
+
 class UDPServer::Impl {
 public:
     explicit Impl(std::function<void(std::unique_ptr<Packet>)> new_request_callback)
-        // Use a random high port
-        // TODO: Make configurable or increment port number on failure
-        : socket(io_context, boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), 45987)),
+        : socket(io_context, ListenEndpoint()),
           new_request_callback(std::move(new_request_callback)) {
-
+        const auto endpoint = socket.local_endpoint();
+        LOG_INFO(RPC_Server, "RPC listening on {}:{}", endpoint.address().to_string(),
+                 endpoint.port());
         EnsureBufferSize<boost::asio::socket_base::send_buffer_size>(MAX_PACKET_SIZE * 2);
         EnsureBufferSize<boost::asio::socket_base::receive_buffer_size>(MAX_PACKET_SIZE * 4);
 

@@ -569,9 +569,9 @@ private:
 class SDLAnalog final : public Input::AnalogDevice {
 public:
     SDLAnalog(std::shared_ptr<std::vector<std::shared_ptr<SDLJoystick>>> joysticks_, int axis_x_,
-              int axis_y_, float deadzone_, int port_ = -1, bool isController_ = true)
+              int axis_y_, float deadzone_, float full_scale_, int port_, bool isController_)
         : joysticks(joysticks_), axis_x(axis_x_), axis_y(axis_y_), deadzone(deadzone_),
-          isController(isController_), port(port_) {}
+          full_scale(full_scale_), isController(isController_), port(port_) {}
 
     std::tuple<float, float> GetStatus() const override {
         float rMax = 0.0f, xMax = 0.0f, yMax = 0.0f;
@@ -579,11 +579,7 @@ public:
             joysticks->at(port)) {
             const auto [x, y] = joysticks->at(port)->GetAnalog(axis_x, axis_y, isController);
             const float r = std::sqrt((x * x) + (y * y));
-            if (r > deadzone) {
-                return std::make_tuple(x / r * (r - deadzone) / (1 - deadzone),
-                                       y / r * (r - deadzone) / (1 - deadzone));
-            }
-            return std::make_tuple<float, float>(0.0f, 0.0f);
+            return Scale(x, y, r);
         }
         // if more than 1, return the value of whichever joystick is greatest
         for (const auto& joystick : *joysticks) {
@@ -597,18 +593,25 @@ public:
                 rMax = r;
             }
         }
-        if (rMax > deadzone) {
-            return std::make_tuple(xMax / rMax * (rMax - deadzone) / (1 - deadzone),
-                                   yMax / rMax * (rMax - deadzone) / (1 - deadzone));
-        }
-        return std::make_tuple<float, float>(0.0f, 0.0f);
+        return Scale(xMax, yMax, rMax);
     }
 
 private:
+    std::tuple<float, float> Scale(float x, float y, float radius) const {
+        if (radius <= deadzone) {
+            return {0.0f, 0.0f};
+        }
+        // Keep diagonals circular and never amplify beyond the guest stick's maximum.
+        const float travel = std::min(radius, full_scale) - deadzone;
+        const float range = full_scale - deadzone;
+        return {x / radius * travel / range, y / radius * travel / range};
+    }
+
     std::shared_ptr<std::vector<std::shared_ptr<SDLJoystick>>> joysticks;
     const int axis_x;
     const int axis_y;
     const float deadzone;
+    const float full_scale;
     bool isController;
     int port;
 };
@@ -740,7 +743,10 @@ public:
 
         auto joysticks = state.GetJoysticksByGUID(guid);
 
-        return std::make_unique<SDLAnalog>(joysticks, axis_x, axis_y, deadzone, port, controller);
+        const float limit = params.Get("full_scale", 1.0f);
+        const float full_scale = limit > deadzone && limit <= 1.0f ? limit : 1.0f;
+        return std::make_unique<SDLAnalog>(joysticks, axis_x, axis_y, deadzone, full_scale, port,
+                                           controller);
     }
 
 private:

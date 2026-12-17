@@ -96,7 +96,7 @@ struct Values {
     Settings::Setting<bool> mute_when_in_background{false, Settings::Keys::muteWhenInBackground};
     Settings::Setting<bool> hide_mouse{false, Settings::Keys::hideInactiveMouse};
     Settings::Setting<bool> use_on_screen_software_keyboard{
-        false, Settings::Keys::useOnScreenSoftwareKeyboard};
+        true, Settings::Keys::useOnScreenSoftwareKeyboard};
 #ifdef ENABLE_QT_UPDATE_CHECKER
     Settings::Setting<bool> check_for_update_on_start{true,
                                                       Settings::Keys::check_for_update_on_start};
