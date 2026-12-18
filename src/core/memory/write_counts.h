@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 #include "common/common_types.h"
@@ -39,6 +40,24 @@ public:
             return;
         }
         const u64 last = u64{addr} + size - 1;
+        // A draw often touches hundreds of contiguous pages. Only the edges
+        // need partial cell masks. Preserve the scalar path across address holes
+        // and on physical address wrap.
+        if (size > 2 * CITRA_PAGE_SIZE &&
+            ((addr >= FCRAM_PADDR && last < FCRAM_N3DS_PADDR_END) ||
+             (addr >= VRAM_PADDR && last < VRAM_PADDR_END))) {
+            const auto begin = *CellPage(addr);
+            const auto end = *CellPage(static_cast<PAddr>(last));
+            ++gpu_counts[begin];
+            gpu_cells[begin] |= CellMask(addr & CITRA_PAGE_MASK, CITRA_PAGE_MASK);
+            ++gpu_counts[end];
+            gpu_cells[end] |= CellMask(0, static_cast<u32>(last) & CITRA_PAGE_MASK);
+            for (auto page = begin + 1; page < end; ++page) {
+                ++gpu_counts[page];
+            }
+            std::fill(gpu_cells.begin() + begin + 1, gpu_cells.begin() + end, ~u64{0});
+            return;
+        }
         for (u64 at = addr & ~CITRA_PAGE_MASK; at <= last; at += CITRA_PAGE_SIZE) {
             if (const auto page = CellPage(static_cast<PAddr>(at))) {
                 const u32 first = at < addr ? addr & CITRA_PAGE_MASK : 0;

@@ -14,6 +14,8 @@
 #include "video_core/liveness/column_use.h"
 #include "video_core/liveness/memory_ranges.h"
 #include "video_core/pica/shader_setup.h"
+#include "video_core/rasterizer_cache/surface_params.h"
+#include "video_core/rasterizer_cache/utils.h"
 #include "video_core/renderer_vulkan/vk_clear_substitution.h"
 #include "video_core/renderer_vulkan/vk_depth_first_policy.h"
 #include "video_core/renderer_vulkan/vk_in_place_policy.h"
@@ -22,6 +24,7 @@
 #include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/spv_vs_shader_gen.h"
+#include "video_core/utils.h"
 
 namespace {
 
@@ -1015,6 +1018,59 @@ TEST_CASE("SPIRV::GenerateVertexShader emits valid SPIR-V 1.3 across all PICA VS
         check_blob("gs_fixed_noclip", SPIRV::GenerateFixedGeometryShader(gs_cfg, gs_noclip),
                    GLSL::GenerateFixedGeometryShader(gs_cfg, gs_noclip), ".geom");
     }
+}
+
+TEST_CASE("Software transfers cover gaps and partial VRAM tiles", "[video_core][shared_vram]") {
+    CHECK(VideoCore::TextureCopyExtent(48, 32, 16) == 64);
+    CHECK(VideoCore::TextureCopyExtent(64, 32, 16) == 80);
+    CHECK(VideoCore::TextureCopyExtent(16, 32, 16) == 16);
+    for (u32 width = 1; width <= 17; ++width) {
+        for (u32 samples : {1u, 2u, 4u}) {
+            const u32 dx = samples == 1 ? 1 : 2;
+            const u32 dy = samples == 4 ? 2 : 1;
+            u64 end = 0;
+            for (u32 y = 0; y < 24; y += dy) {
+                for (u32 x = 0; x < width; x += dx) {
+                    const u64 offset = u64{y & ~7u} * width + VideoCore::GetMortonOffset(x, y, 1);
+                    end = std::max(end, offset + samples);
+                }
+                const u32 last_x = (width - 1) / dx * dx;
+                CHECK(VideoCore::DisplayTransferExtent(last_x, y, width, false, 3, samples) ==
+                      end * 3);
+            }
+        }
+    }
+}
+
+TEST_CASE("A tiled download stops at the last mapped byte", "[video_core][shared_vram]") {
+    VideoCore::SurfaceParams surface{};
+    surface.addr = 0x185fffd8;
+    surface.width = surface.height = 8;
+    surface.is_tiled = true;
+    surface.pixel_format = VideoCore::PixelFormat::RGBA8;
+    std::array<u8, 256> linear, dest;
+    linear.fill(0xab);
+    dest.fill(0x42);
+    VideoCore::EncodeTexture(surface, surface.addr, surface.addr + 256, linear,
+                             std::span{dest}.first(40), false);
+    CHECK(std::all_of(dest.begin(), dest.begin() + 40, [](u8 b) { return b == 0xab; }));
+    CHECK(std::all_of(dest.begin() + 40, dest.end(), [](u8 b) { return b == 0x42; }));
+}
+
+TEST_CASE("Texture tiles crossing VRAM are zero padded", "[video_core][shared_vram]") {
+    std::array<u8, 40> data;
+    data.fill(0xab);
+    std::vector<u8> scratch;
+    const auto read = [&](u32 length) {
+        CHECK(length <= data.size());
+        return data.data();
+    };
+    CHECK(VideoCore::ReadTextureBytes(32, data.size(), scratch, read).data() == data.data());
+    CHECK(scratch.empty());
+    const auto padded = VideoCore::ReadTextureBytes(96, data.size(), scratch, read);
+    REQUIRE(padded.size() == 96);
+    CHECK(std::equal(data.begin(), data.end(), padded.begin()));
+    CHECK(std::all_of(padded.begin() + 40, padded.end(), [](u8 b) { return b == 0; }));
 }
 
 } // namespace

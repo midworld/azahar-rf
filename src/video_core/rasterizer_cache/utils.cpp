@@ -28,6 +28,12 @@ void EncodeTexture(const SurfaceParams& surface_info, PAddr start_addr, PAddr en
     const PixelFormat format = surface_info.pixel_format;
     const u32 func_index = static_cast<u32>(format);
 
+    // A region can end in the middle of a tile. Select the partial-tile path
+    // even when the original surface request covered the whole tile.
+    if (dest.empty()) {
+        return;
+    }
+    end_addr = start_addr + std::min<std::size_t>(end_addr - start_addr, dest.size());
     if (surface_info.is_tiled) {
         const MortonFunc SwizzleImpl =
             (convert ? SWIZZLE_TABLE_CONVERTED : SWIZZLE_TABLE)[func_index];

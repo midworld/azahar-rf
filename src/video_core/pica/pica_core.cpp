@@ -1769,15 +1769,17 @@ void PicaCore::LoadVertices(bool is_indexed) {
 
     // Locate index buffer.
     const auto& index_info = pipeline.index_array;
-    const u8* index_address_8 = memory.GpuRead(
-        base_address + index_info.offset, pipeline.num_vertices * (index_info.format != 0 ? 2 : 1));
-    if (index_address_8 == nullptr) {
-        // Mario & Luigi: Superstar Saga sets an invalid base address
-        // for the vertex attributes. Return early if that is the case.
-        return;
+    const bool index_u16 = index_info.format != 0;
+    const u8* index_address_8 = nullptr;
+    if (is_indexed) {
+        index_address_8 = memory.GpuRead(base_address + index_info.offset,
+                                         pipeline.num_vertices * (index_u16 ? 2 : 1));
+        if (!index_address_8) {
+            // Mario & Luigi: Superstar Saga can supply an invalid index address.
+            return;
+        }
     }
     const u16* index_address_16 = reinterpret_cast<const u16*>(index_address_8);
-    const bool index_u16 = index_info.format != 0;
 
     // What is read here is read when the list is decoded, which may be after the game was
     // told it is done

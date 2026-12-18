@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include "common/common_types.h"
 
 namespace VideoCore {
@@ -47,6 +48,25 @@ static inline u32 GetMortonOffset(u32 x, u32 y, u32 bytes_per_pixel) {
     const unsigned int offset = coarse_x * block_height;
 
     return (i + offset) * bytes_per_pixel;
+}
+
+// The last row may be partial. Gaps only occur between rows.
+constexpr u64 TextureCopyExtent(u32 size, u32 width, u32 gap) {
+    return size ? size + u64{(size - 1) / width} * gap : 0;
+}
+
+// Last byte touched, exclusive. A partial tile row may end before the previous
+// one when the guest stride is narrower than a tile.
+inline u64 DisplayTransferExtent(u32 x, u32 y, u32 stride, bool linear, u32 bytes, u32 samples) {
+    const auto tiled = [&](u32 row) {
+        return u64{row & ~7u} * stride + GetMortonOffset(x, row, 1);
+    };
+    u64 last = linear ? u64{y} * stride + x : tiled(y);
+    if (!linear && y >= 8 && stride < 8) {
+        const u32 row_step = samples == 4 ? 2 : 1;
+        last = std::max(last, tiled((y & ~7u) - row_step));
+    }
+    return (last + samples) * bytes;
 }
 
 } // namespace VideoCore

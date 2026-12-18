@@ -499,3 +499,40 @@ TEST_CASE("Timing::Reset and MemorySystem::ResetForStateLoad cleanly reinitializ
     CHECK(memory.GetCurrentPageTable() == nullptr);
     CHECK(memory.GetPhysicalPointer(page) != nullptr);
 }
+
+TEST_CASE("GPU write counts match the scalar CPU counters over page ranges",
+          "[core][memory][gpu_guard][bulk_count]") {
+    Memory::WriteCounts counts;
+    counts.Resize(Memory::GPU_CELL_PAGES);
+    constexpr u32 page = Memory::CITRA_PAGE_SIZE;
+    const auto compare = [&](PAddr address, u32 length) {
+        counts.NoteGpuWritten(address, length);
+        counts.NoteCpuWritten(address, length);
+        REQUIRE(counts.GpuCount(address, length) == counts.CpuCount(address, length));
+        for (u32 i = 0; i < length + page; i += 64) {
+            const PAddr probe = (address & ~(page - 1)) + i;
+            REQUIRE(counts.GpuCount(probe, 1) == counts.CpuCount(probe, 1));
+        }
+    };
+    constexpr std::array<PAddr, 5> boundaries{
+        Memory::VRAM_PADDR, Memory::FCRAM_PADDR, Memory::VRAM_PADDR_END,
+        Memory::FCRAM_N3DS_PADDR_END, 0,
+    };
+    for (const PAddr start : boundaries) {
+        for (const u32 offset : {0u, 1u, 63u, 64u, 65u, page - 1}) {
+            counts.Reset();
+            for (const u32 len : {0u, 1u, page, 2 * page, 2 * page + 1, 3 * page, 97 * page + 5}) {
+                compare(start + offset, len);
+                compare(start - len - offset, len);
+                compare(start - len / 2 + offset, len);
+            }
+        }
+    }
+
+    // Cross the 32-bit address boundary and reach two valid VRAM cells.
+    counts.Reset();
+    counts.NoteGpuWritten(0xfffff000u, Memory::VRAM_PADDR + page + 65);
+    CHECK(counts.GpuCount(Memory::VRAM_PADDR, 1) == 1);
+    CHECK(counts.GpuCount(Memory::VRAM_PADDR + 64, 1) == 1);
+    CHECK(counts.GpuCount(Memory::VRAM_PADDR + 128, 1) == 0);
+}

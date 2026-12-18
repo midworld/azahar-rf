@@ -22,6 +22,7 @@
 #include "video_core/pica/regs_internal.h"
 #include "video_core/rasterizer_cache/rasterizer_cache_base.h"
 #include "video_core/rasterizer_cache/surface_base.h"
+#include "video_core/rasterizer_cache/utils.h"
 #include "video_core/renderer_base.h"
 #include "video_core/texture/texture_decode.h"
 
@@ -2006,9 +2007,10 @@ void RasterizerCache<T>::UploadSurface(Surface& surface, SurfaceInterval interva
     memory.NoteGpuReference(load_info.addr, load_info.end - load_info.addr,
                             Memory::GpuReference::Texture);
 
-    const std::span<u8> upload_data{
-        const_cast<u8*>(memory.GpuRead(load_info.addr, load_info.end - load_info.addr)),
-        load_info.end - load_info.addr};
+    std::vector<u8> scratch;
+    const auto upload_data =
+        ReadTextureBytes(load_info.end - load_info.addr, source_ptr.GetSize(), scratch,
+                         [&](u32 size) { return memory.GpuRead(load_info.addr, size); });
     if (surface.keeps_etc_blocks) {
         TranscodeETC1(load_info, upload_data, staging.mapped);
     } else {
@@ -2063,9 +2065,10 @@ bool RasterizerCache<T>::UploadCustomSurface(SurfaceId surface_id, SurfaceInterv
     memory.NoteGpuReference(load_info.addr, load_info.end - load_info.addr,
                             Memory::GpuReference::Texture);
 
-    const std::span<u8> upload_data{
-        const_cast<u8*>(memory.GpuRead(load_info.addr, load_info.end - load_info.addr)),
-        load_info.end - load_info.addr};
+    std::vector<u8> scratch;
+    const auto upload_data =
+        ReadTextureBytes(load_info.end - load_info.addr, source_ptr.GetSize(), scratch,
+                         [&](u32 size) { return memory.GpuRead(load_info.addr, size); });
     const u64 hash = ComputeHash(load_info, upload_data);
 
     const u32 level = surface.LevelOf(load_info.addr);
@@ -2111,7 +2114,10 @@ bool RasterizerCache<T>::UploadCustomSurface(SurfaceId surface_id, SurfaceInterv
         if (!source_ptr) {
             return false;
         }
-        const auto upload_data = source_ptr.GetWriteBytes(load_info.end - load_info.addr);
+        std::vector<u8> current_scratch;
+        const auto upload_data =
+            ReadTextureBytes(load_info.end - load_info.addr, source_ptr.GetSize(), current_scratch,
+                             [&](u32) { return source_ptr.GetPtr(); });
         if (ComputeHash(load_info, upload_data) != hash) {
             return false;
         }
@@ -2238,21 +2244,20 @@ void RasterizerCache<T>::DownloadFillSurface(Surface& surface, SurfaceInterval i
     const u32 start_offset = flush_start - surface.addr;
     const u32 end_offset =
         std::clamp(flush_end - surface.addr, 0u, static_cast<u32>(dest_ptr.GetSize()));
-    const u32 coarse_start_offset = start_offset - (start_offset % surface.fill_size);
-    const u32 backup_bytes = start_offset % surface.fill_size;
-
-    std::array<u8, 4> backup_data;
-    if (backup_bytes) {
-        std::memcpy(backup_data.data(), &dest_ptr[coarse_start_offset], backup_bytes);
+    if (start_offset >= end_offset) {
+        return;
     }
-
-    for (u32 offset = coarse_start_offset; offset < end_offset; offset += surface.fill_size) {
+    // The previous page may still be read by a draw. Even temporarily writing
+    // the beginning of an unaligned 24-bit pattern would bypass its watch.
+    u32 offset = start_offset;
+    if (const u32 phase = offset % surface.fill_size) {
+        const u32 count = std::min(surface.fill_size - phase, end_offset - offset);
+        std::memcpy(&dest_ptr[offset], &surface.fill_data[phase], count);
+        offset += count;
+    }
+    for (; offset < end_offset; offset += surface.fill_size) {
         std::memcpy(&dest_ptr[offset], &surface.fill_data[0],
                     std::min(surface.fill_size, end_offset - offset));
-    }
-
-    if (backup_bytes) {
-        std::memcpy(&dest_ptr[coarse_start_offset], &backup_data[0], backup_bytes);
     }
 }
 
@@ -3022,10 +3027,19 @@ void RasterizerCache<T>::ServeLateReadbacks() {
         LateReadbackState& state = late_readback_states[i];
         if (state.pending && runtime.GetResourceFreeTick() >= state.pending_tick) {
             runtime.InvalidateStaging(state.staging);
-            std::vector<u8> bytes(state.info.end - state.info.addr);
-            EncodeTexture(state.info, state.info.addr, state.info.end, state.staging.mapped, bytes,
-                          state.convert);
-            memory.PostLateWrite(state.info.addr, std::move(bytes));
+            const u32 size = std::min(state.info.end - state.info.addr,
+                                      memory.PhysicalBytesFrom(state.info.addr));
+            if (size != 0) {
+                std::vector<u8> bytes(size);
+                EncodeTexture(state.info, state.info.addr, state.info.end, state.staging.mapped,
+                              bytes, state.convert);
+                // The next VBlank applies these bytes directly. Retire any watched
+                // pages now, before they can be read by another submission.
+                if (on_guest_write) {
+                    on_guest_write(state.info.addr, size);
+                }
+                memory.PostLateWrite(state.info.addr, std::move(bytes));
+            }
             state.pending = false;
         }
         if (state.pending) {

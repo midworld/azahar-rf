@@ -5,6 +5,7 @@
 #pragma once
 
 #include <span>
+#include <vector>
 #include "common/math_util.h"
 #include "common/vector_math.h"
 
@@ -86,6 +87,19 @@ struct StagingData {
     u32 offset;
     std::span<u8> mapped;
 };
+
+// A texture may end beyond its physical region, even mid-tile. Both decoders and
+// custom texture hashing need the complete range. Never read into the next mapping.
+inline std::span<u8> ReadTextureBytes(u32 size, std::size_t available, std::vector<u8>& scratch,
+                                      const auto& read) {
+    if (available >= size) [[likely]] {
+        return {const_cast<u8*>(read(size)), size};
+    }
+    const auto* data = read(static_cast<u32>(available));
+    scratch.assign(data, data + available);
+    scratch.resize(size, 0);
+    return scratch;
+}
 
 class SurfaceParams;
 struct FramebufferParams;
