@@ -137,6 +137,16 @@
        </widget>
       </item>
       <item>
+       <widget class="QCheckBox" name="use_shared_vram">
+        <property name="text">
+         <string>Automatically share VRAM with the GPU</string>
+        </property>
+        <property name="toolTip">
+         <string>Try direct access to existing VRAM, then DMA-BUF. If neither is available, copy vertex data. Uncheck to always copy. Applies at game startup with both JIT and NCE.</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QCheckBox" name="spirv_shader_gen">
         <property name="text">
          <string>SPIR-V shader generation</string>

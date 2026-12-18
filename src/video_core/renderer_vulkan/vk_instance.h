@@ -218,6 +218,14 @@ public:
         return shader_stencil_export;
     }
 
+    bool WantsSharedVram() const {
+        return shared_vram;
+    }
+
+    bool IsDmaBufEnabled() const {
+        return dma_buf;
+    }
+
     /// Returns true when VK_EXT_external_memory_host is supported
     bool IsExternalMemoryHostSupported() const {
         return external_memory_host;
@@ -442,6 +450,8 @@ protected:
     bool fragment_shader_barycentric{};
     bool shader_stencil_export{};
     bool external_memory_host{};
+    bool shared_vram{};
+    bool dma_buf{};
     /// Profiling builds: the value of debug.azahar.vk_without, see CreateDevice
     u32 vk_without{};
     u64 min_imported_host_pointer_alignment{};

@@ -605,6 +605,9 @@ struct Values {
     SwitchableSetting<bool> use_skip_duplicate_frames{false, Keys::use_skip_duplicate_frames};
     SwitchableSetting<bool> shaders_accurate_mul{true, Keys::shaders_accurate_mul};
     SwitchableSetting<bool> use_quaternion_gs{true, Keys::use_quaternion_gs};
+#ifdef ENABLE_QT
+    SwitchableSetting<bool> use_shared_vram{true, Keys::use_shared_vram};
+#endif
     SwitchableSetting<bool> use_vsync{true, Keys::use_vsync};
     SwitchableSetting<bool> use_display_refresh_rate_detection{
         true, Keys::use_display_refresh_rate_detection};

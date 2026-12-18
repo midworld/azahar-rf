@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <chrono>
 #include <vector>
+#ifdef CITRA_SHARED_VRAM
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include "common/alignment.h"
 #include "common/hash.h"
 #include "common/logging/log.h"
@@ -17,13 +21,10 @@ namespace Vulkan {
 
 namespace {
 
-/// What the buffer over the emulated memory is used as. Vertex and index data for now; the
-/// transfer and storage uses are for what is to follow: textures decoded from it and results
-/// written back into it by the GPU.
+/// Request just the uses of the RF pool. Extra transfer or storage requirements can
+/// prevent a driver from accepting an otherwise usable vertex and index buffer.
 constexpr vk::BufferUsageFlags POOL_USAGE =
-    vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eIndexBuffer |
-    vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst |
-    vk::BufferUsageFlagBits::eStorageBuffer;
+    vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eIndexBuffer;
 
 /// How many frames the measuring sums up for a line in the log
 constexpr u32 REPORT_FRAMES = 600;
@@ -78,15 +79,101 @@ constexpr std::size_t MAX_REMEMBERED = 1u << 20;
 
 } // Anonymous namespace
 
-GuestMemory::GuestMemory(const Instance& instance, std::span<u8> pool_) {
-    if (pool_.empty()) {
+GuestMemory::GuestMemory(const Instance& instance, Memory::MemorySystem& system,
+                         bool coherent_stream) {
+    const auto host_pool = system.GetHostPoolForGpu();
+    // VRAM-only bindings reserve a coherent stream slot for a possible late writeback.
+    const auto vram = instance.WantsSharedVram() && coherent_stream ? system.GetVramForSharing()
+                                                                    : std::span<u8>{};
+    using Source = GuestMemorySource;
+    const auto source = SelectGuestMemory(
+        instance.IsExternalMemoryHostSupported(), !host_pool.empty(), !vram.empty(),
+        instance.IsDmaBufEnabled(), [&](Source candidate) {
+            try {
+                if (candidate == Source::HostPool) {
+                    Import(instance, host_pool, true);
+                } else if (candidate == Source::HostVram) {
+                    Import(instance, vram, false);
+                } else {
+#ifdef CITRA_SHARED_VRAM
+                    ExportVram(instance, system);
+#endif
+                }
+            } catch (const vk::SystemError& error) {
+                LOG_WARNING(Render_Vulkan, "Cannot share guest memory: {}", error.what());
+            } catch (const std::bad_alloc&) {
+                LOG_WARNING(Render_Vulkan, "Insufficient memory to share guest memory");
+            }
+            return IsValid();
+        });
+    vertices_only = source == Source::HostVram || source == Source::DmaBuf;
+    if (source == Source::Copy && (instance.WantsSharedVram() || !host_pool.empty())) {
+        LOG_INFO(Render_Vulkan, "Shared memory unavailable, copying vertex data");
+    }
+}
+
+#ifdef CITRA_SHARED_VRAM
+void GuestMemory::ExportVram(const Instance& instance, Memory::MemorySystem& system) {
+    constexpr auto type = vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT;
+    constexpr auto usage = vk::BufferUsageFlagBits::eVertexBuffer;
+    const auto physical = instance.GetPhysicalDevice();
+    const auto device = instance.GetDevice();
+    if (!VULKAN_HPP_DEFAULT_DISPATCHER.vkGetMemoryFdKHR ||
+        !VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceExternalBufferProperties) {
         return;
     }
-    if (!instance.IsExternalMemoryHostSupported()) {
-        LOG_WARNING(Render_Vulkan, "The emulated memory is not a buffer of the host GPU: the "
-                                   "device takes no memory by its address");
+    const auto capabilities = physical.getExternalBufferProperties(
+        vk::PhysicalDeviceExternalBufferInfo{.usage = usage, .handleType = type});
+    const auto& external = capabilities.externalMemoryProperties;
+    if (!(external.externalMemoryFeatures & vk::ExternalMemoryFeatureFlagBits::eExportable) ||
+        !(external.compatibleHandleTypes & type)) {
         return;
     }
+
+    const vk::ExternalMemoryBufferCreateInfo ext{.handleTypes = type};
+    vk::UniqueDeviceMemory storage;
+    auto vertices = device.createBufferUnique(
+        vk::BufferCreateInfo{.pNext = &ext, .size = Memory::VRAM_SIZE, .usage = usage});
+    const auto req = device.getBufferMemoryRequirements(*vertices);
+    const auto index = FindMemoryType(physical.getMemoryProperties(),
+                                      vk::MemoryPropertyFlagBits::eHostVisible |
+                                          vk::MemoryPropertyFlagBits::eHostCached,
+                                      req.memoryTypeBits);
+    if (!index || req.size != Memory::VRAM_SIZE) {
+        return;
+    }
+    const vk::MemoryDedicatedAllocateInfo dedicated{.buffer = *vertices};
+    const vk::ExportMemoryAllocateInfo export_info{.pNext = &dedicated, .handleTypes = type};
+    storage = device.allocateMemoryUnique(vk::MemoryAllocateInfo{
+        .pNext = &export_info, .allocationSize = req.size, .memoryTypeIndex = *index});
+    device.bindBufferMemory(*vertices, *storage, 0);
+    const int fd =
+        device.getMemoryFdKHR(vk::MemoryGetFdInfoKHR{.memory = *storage, .handleType = type});
+    if (fd < 0) {
+        return;
+    }
+
+    // Map the whole allocation once. Partial aliases need not preserve the requested
+    // offset on every DRM driver. Never replace the live NCE backing with MAP_FIXED.
+    void* address = mmap(nullptr, req.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (address == MAP_FAILED) {
+        return;
+    }
+    std::shared_ptr<u8> mapping{static_cast<u8*>(address),
+                                [](u8* p) { munmap(p, Memory::VRAM_SIZE); }};
+    if (!system.InstallSharedVram(mapping)) {
+        return;
+    }
+    pool = {mapping.get(), Memory::VRAM_SIZE};
+    memory = std::move(storage);
+    buffer = std::move(vertices);
+    coherent = false; // Clean the host cache once when a stable page is promoted.
+    LOG_INFO(Render_Vulkan, "Shared VRAM via DMA-BUF, {} bytes, cached type {}", req.size, *index);
+}
+#endif
+
+void GuestMemory::Import(const Instance& instance, std::span<u8> pool_, bool full_pool) {
     const u64 alignment = instance.GetMinImportedHostPointerAlignment();
     if (alignment == 0 || reinterpret_cast<std::uintptr_t>(pool_.data()) % alignment != 0 ||
         pool_.size() % alignment != 0) {
@@ -101,13 +188,34 @@ GuestMemory::GuestMemory(const Instance& instance, std::span<u8> pool_) {
     const auto handle_type = vk::ExternalMemoryHandleTypeFlagBits::eHostAllocationEXT;
     std::optional<u32> type_tried;
     try {
+        const auto usage = full_pool ? POOL_USAGE : vk::BufferUsageFlagBits::eVertexBuffer;
+        if (!VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceExternalBufferProperties ||
+            !VULKAN_HPP_DEFAULT_DISPATCHER.vkGetMemoryHostPointerPropertiesEXT) {
+            return;
+        }
+        const auto caps = instance.GetPhysicalDevice().getExternalBufferProperties(
+            vk::PhysicalDeviceExternalBufferInfo{.usage = usage, .handleType = handle_type});
+        const auto& external = caps.externalMemoryProperties;
+        if (!(external.externalMemoryFeatures & vk::ExternalMemoryFeatureFlagBits::eImportable) ||
+            (external.externalMemoryFeatures & vk::ExternalMemoryFeatureFlagBits::eDedicatedOnly) ||
+            !(external.compatibleHandleTypes & handle_type)) {
+            return;
+        }
+        const vk::ExternalMemoryBufferCreateInfo ext{.handleTypes = handle_type};
+        vk::UniqueDeviceMemory imported;
+        auto over_it = device.createBufferUnique(
+            vk::BufferCreateInfo{.pNext = &ext, .size = pool_.size(), .usage = usage});
+        const auto requirements = device.getBufferMemoryRequirements(*over_it);
+        if (requirements.size > pool_.size()) {
+            return;
+        }
         const vk::MemoryHostPointerPropertiesEXT properties =
             device.getMemoryHostPointerPropertiesEXT(handle_type, pool_.data());
         const auto memory_properties = instance.GetPhysicalDevice().getMemoryProperties();
         std::optional<u32> memory_type = FindMemoryType(
             memory_properties,
             vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
-            properties.memoryTypeBits);
+            properties.memoryTypeBits & requirements.memoryTypeBits);
         bool sees_cache = true;
         if (!memory_type) {
             // A device whose view of the memory is not kept coherent with the processor's
@@ -116,7 +224,7 @@ GuestMemory::GuestMemory(const Instance& instance, std::span<u8> pool_) {
             memory_type = FindMemoryType(memory_properties,
                                          vk::MemoryPropertyFlagBits::eHostVisible |
                                              vk::MemoryPropertyFlagBits::eHostCached,
-                                         properties.memoryTypeBits);
+                                         properties.memoryTypeBits & requirements.memoryTypeBits);
             sees_cache = false;
         }
         if (!memory_type) {
@@ -128,21 +236,7 @@ GuestMemory::GuestMemory(const Instance& instance, std::span<u8> pool_) {
         type_tried = memory_type;
 
         const auto start = std::chrono::steady_clock::now();
-        vk::UniqueDeviceMemory imported =
-            TakeByAddress(device, *memory_type, pool_.data(), pool_.size());
-
-        const vk::StructureChain<vk::BufferCreateInfo, vk::ExternalMemoryBufferCreateInfo>
-            buffer_info = {
-                vk::BufferCreateInfo{
-                    .size = pool_.size(),
-                    .usage = POOL_USAGE,
-                    .sharingMode = vk::SharingMode::eExclusive,
-                },
-                vk::ExternalMemoryBufferCreateInfo{
-                    .handleTypes = handle_type,
-                },
-            };
-        vk::UniqueBuffer over_it = device.createBufferUnique(buffer_info.get());
+        imported = TakeByAddress(device, *memory_type, pool_.data(), pool_.size());
         device.bindBufferMemory(*over_it, *imported, 0);
 
         const std::chrono::duration<double, std::milli> taken =
@@ -214,6 +308,27 @@ PAddr InPlaceData::AddressOf(u32 page) {
     return Memory::VRAM_PADDR + ((page - FCRAM_PAGES) << Memory::CITRA_PAGE_BITS);
 }
 
+void InPlaceData::UpdateWatch(u32 first, u32 count, bool enable) {
+    u32 end = first + count;
+    if (first >= FCRAM_PAGES) {
+        // Dynarmic can check just the starting page of an unaligned store. A VRAM
+        // page therefore needs a slow write path while it OR its successor is
+        // watched. Only the two neighbours of a changing run can overlap it.
+        const auto active = [&](u32 index) {
+            return pages[index].state == State::Trial || pages[index].state == State::InPlace;
+        };
+        if (first > FCRAM_PAGES && !active(first - 1)) {
+            --first;
+        }
+        if (end < pages.size() && active(end)) {
+            --end;
+        }
+    }
+    if (first < end) {
+        mark(AddressOf(first), (end - first) << Memory::CITRA_PAGE_BITS, enable);
+    }
+}
+
 bool InPlaceData::Use(PAddr addr, u32 size, u64 tick) {
     // All of it has to be memory that is kept track of
     const bool in_fcram = addr >= Memory::FCRAM_PADDR && size <= Memory::FCRAM_N3DS_SIZE &&
@@ -234,7 +349,7 @@ bool InPlaceData::Use(PAddr addr, u32 size, u64 tick) {
     u32 run_length = 0;
     const auto watch_run = [&] {
         if (run_length != 0) {
-            mark(AddressOf(run_start), run_length << Memory::CITRA_PAGE_BITS, true);
+            UpdateWatch(run_start, run_length, true);
             run_length = 0;
         }
     };
@@ -276,6 +391,7 @@ bool InPlaceData::Use(PAddr addr, u32 size, u64 tick) {
     watch_run();
 
     if (in_place) {
+        last_use = std::max(last_use, tick);
         for (u32 index = range->first; index <= range->second; index++) {
             pages[index].last_use = tick;
         }
@@ -283,9 +399,26 @@ bool InPlaceData::Use(PAddr addr, u32 size, u64 tick) {
     return in_place;
 }
 
+bool InPlaceData::SharesPage(PAddr a, u32 a_size, PAddr b, u32 b_size) {
+    return a_size && b_size &&
+           (a >> Memory::CITRA_PAGE_BITS) <= ((u64{b} + b_size - 1) >> Memory::CITRA_PAGE_BITS) &&
+           (b >> Memory::CITRA_PAGE_BITS) <= ((u64{a} + a_size - 1) >> Memory::CITRA_PAGE_BITS);
+}
+
+void InPlaceData::Retain(PAddr addr, u32 size, u64 tick) {
+    const auto range = PagesOf(addr, size);
+    if (!range || pages.empty()) {
+        return;
+    }
+    last_use = std::max(last_use, tick);
+    for (u32 index = range->first; index <= range->second; ++index) {
+        pages[index].last_use = tick;
+    }
+}
+
 void InPlaceData::GiveUp(u32 index) {
     Page& page = pages[index];
-    mark(AddressOf(index), Memory::CITRA_PAGE_SIZE, false);
+    UpdateWatch(index, 1, false);
     --watched;
     ++generation;
     page.state = State::Copied;
@@ -316,7 +449,7 @@ u64 InPlaceData::OnWrite(PAddr addr, u32 size, u64 gpu_tick) {
     return wait_for;
 }
 
-void InPlaceData::OnRead(PAddr addr, u32 size) {
+void InPlaceData::OnRead(PAddr addr, u32 size, u64 gpu_tick) {
     if (watched == 0) {
         return;
     }
@@ -334,7 +467,8 @@ void InPlaceData::OnRead(PAddr addr, u32 size) {
             page.read_window = window;
             page.reads = 0;
         }
-        if (++page.reads > READ_LIMIT) {
+        // Unwatching now would let a subsequent write race a pending vertex fetch.
+        if (page.last_use <= gpu_tick && ++page.reads > READ_LIMIT) {
             GiveUp(index);
             ++ended_by_read;
         }
@@ -366,6 +500,7 @@ void InPlaceData::OnFrame() {
 }
 
 void InPlaceData::Reset() {
+    last_use = 0;
     // In runs of pages next to each other
     u32 run_start = 0;
     u32 run_length = 0;
@@ -379,7 +514,7 @@ void InPlaceData::Reset() {
             continue;
         }
         if (run_length != 0) {
-            mark(AddressOf(run_start), run_length << Memory::CITRA_PAGE_BITS, false);
+            UpdateWatch(run_start, run_length, false);
             run_length = 0;
         }
         if (index < pages.size() &&

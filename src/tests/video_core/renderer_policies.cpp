@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <array>
 #include <cstdlib>
 #include <fstream>
 #include <catch2/catch_test_macros.hpp>
@@ -1071,6 +1072,145 @@ TEST_CASE("Texture tiles crossing VRAM are zero padded", "[video_core][shared_vr
     REQUIRE(padded.size() == 96);
     CHECK(std::equal(data.begin(), data.end(), padded.begin()));
     CHECK(std::all_of(padded.begin() + 40, padded.end(), [](u8 b) { return b == 0; }));
+}
+
+TEST_CASE("Shared VRAM tries each supported source once in order", "[video_core][shared_vram]") {
+    using Source = Vulkan::GuestMemorySource;
+    // Independent capabilities, guest memory layout and successful driver operations.
+    for (unsigned flags = 0; flags < 128; ++flags) {
+        CAPTURE(flags);
+        const bool host = flags & 1;
+        const bool pool = flags & 2;
+        const bool vram = flags & 4;
+        const bool dma = flags & 8;
+        std::vector<Source> attempts;
+        const auto selected = Vulkan::SelectGuestMemory(host, pool, vram, dma, [&](Source source) {
+            attempts.push_back(source);
+            switch (source) {
+            case Source::HostPool:
+                return (flags & 16) != 0;
+            case Source::HostVram:
+                return (flags & 32) != 0;
+            case Source::DmaBuf:
+                return (flags & 64) != 0;
+            default:
+                FAIL("Copy requires no driver operation");
+            }
+            return false;
+        });
+        const bool pool_ok = host && pool && (flags & 16);
+        const bool vram_ok = host && vram && (flags & 32);
+        const bool dma_ok = dma && vram && (flags & 64);
+        const auto expected = pool_ok   ? Source::HostPool
+                              : vram_ok ? Source::HostVram
+                              : dma_ok  ? Source::DmaBuf
+                                        : Source::Copy;
+        CHECK(selected == expected);
+        std::vector<Source> order;
+        if (host && pool) {
+            order.push_back(Source::HostPool);
+        }
+        if (host && vram && !pool_ok) {
+            order.push_back(Source::HostVram);
+        }
+        if (dma && vram && !pool_ok && !vram_ok) {
+            order.push_back(Source::DmaBuf);
+        }
+        CHECK(attempts == order);
+    }
+}
+
+TEST_CASE("Shared VRAM stays watched through submission and reset", "[video_core][shared_vram]") {
+    using Vulkan::InPlaceData;
+    constexpr PAddr addr = 0x18000040;
+    constexpr u32 bytes = 8192;
+    u32 unwatch = 0;
+    InPlaceData policy{[&](PAddr, u32 size, bool watch) {
+                           if (!watch) {
+                               unwatch += size / 4096;
+                           }
+                       },
+                       {},
+                       false};
+    for (int f = 0; f < 30; ++f) {
+        REQUIRE_FALSE(policy.Use(addr, bytes, 1));
+        policy.OnFrame();
+    }
+    REQUIRE(policy.Use(addr, bytes, 2));
+    policy.Retain(addr, bytes, 3);
+    CHECK(policy.LastUse() == 3);
+    for (int i = 0; i < 20; ++i) {
+        policy.OnRead(addr, bytes, 2);
+    }
+    CHECK(unwatch == 0);
+    SECTION("write must wait for the later draw") {
+        CHECK(policy.OnWrite(addr + bytes - 1, 1, 2) == 3);
+        CHECK(unwatch == 1);
+    }
+    SECTION("completed reads may be retired") {
+        for (int i = 0; i < 17; ++i) {
+            policy.OnRead(addr, bytes, 3);
+        }
+        CHECK(unwatch == 3);
+        CHECK(policy.OnWrite(addr, bytes, 3) == 0);
+    }
+    policy.Reset();
+    CHECK(policy.LastUse() == 0);
+    CHECK_FALSE(policy.Use(addr, bytes, 4));
+}
+
+TEST_CASE("Shared VRAM catches JIT stores crossing a page boundary", "[video_core][shared_vram]") {
+    constexpr PAddr base = 0x18000000;
+    constexpr u32 page = 4096;
+    constexpr PAddr second = base + page;
+    std::array<bool, 4> watched{};
+    u32 settled = 0;
+    Vulkan::InPlaceData policy{[&](PAddr addr, u32 bytes, bool enable) {
+                                   REQUIRE(addr >= base);
+                                   REQUIRE(addr + bytes <= base + watched.size() * page);
+                                   for (u32 offset = 0; offset < bytes; offset += page) {
+                                       auto& bit = watched.at((addr + offset - base) / page);
+                                       REQUIRE(bit != enable);
+                                       bit = enable;
+                                   }
+                               },
+                               [&](PAddr, u32) { ++settled; }, false};
+    for (int frame = 0; frame < 30; ++frame) {
+        REQUIRE_FALSE(policy.Use(second, 2 * page, 1));
+        policy.OnFrame();
+    }
+    REQUIRE(policy.Use(second, 2 * page, 2));
+    CHECK(settled == 2);
+    CHECK(watched[0]);
+    CHECK_FALSE(watched[3]);
+
+    // The first page can enter and leave its own trial without releasing the guard.
+    CHECK_FALSE(policy.Use(base, page, 3));
+    CHECK(policy.OnWrite(base, 4, 1) == 0);
+    REQUIRE(watched[0]);
+    policy.Retain(second, 2 * page, 4);
+    CHECK(policy.OnWrite(second - 2, 4, 1) == 4);
+    CHECK_FALSE(watched[0]);
+    CHECK(watched[1]);
+    CHECK(watched[2]);
+    CHECK_FALSE(policy.Use(second, page, 5));
+    for (int frame = 0; frame < 150; ++frame) {
+        policy.OnFrame();
+        (void)policy.Use(second, page, 5);
+    }
+    CHECK(settled == 3);
+    CHECK(watched[0]);
+    policy.Reset();
+    CHECK(watched == std::array<bool, 4>{});
+}
+
+TEST_CASE("Shared VRAM pending writes cover whole watched pages", "[video_core][shared_vram]") {
+    using Vulkan::InPlaceData;
+    CHECK(InPlaceData::SharesPage(0x18000040, 8192, 0x18000000, 1));
+    CHECK(InPlaceData::SharesPage(0x18000040, 8192, 0x18002fff, 1));
+    CHECK_FALSE(InPlaceData::SharesPage(0x18000040, 8192, 0x18003000, 1));
+    CHECK_FALSE(InPlaceData::SharesPage(0x18000040, 8192, 0x18000100, 0));
+    CHECK_FALSE(InPlaceData::SharesPage(0x18000040, 8192, 0x17fff000, 4096));
 }
 
 } // namespace

@@ -16,6 +16,10 @@
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/renderer_vulkan/vk_in_place_policy.h"
 
+namespace Memory {
+class MemorySystem;
+}
+
 namespace Vulkan {
 
 class Instance;
@@ -32,9 +36,11 @@ class Instance;
  */
 class GuestMemory {
 public:
-    /// An optional importable pool from Memory::MemorySystem::GetHostPoolForGpu().
-    /// The pool must outlive this object.
-    GuestMemory(const Instance& instance, std::span<u8> pool);
+    /// Try the existing RF pool, then standalone VRAM, then an exported buffer.
+    GuestMemory(const Instance& instance, Memory::MemorySystem& system, bool coherent_stream);
+    [[nodiscard]] bool VerticesOnly() const {
+        return vertices_only;
+    }
     ~GuestMemory();
 
     GuestMemory(const GuestMemory&) = delete;
@@ -61,10 +67,11 @@ public:
     /// Where in the buffer the `size` bytes at `data` are, if all of them are emulated memory
     /// the buffer covers
     [[nodiscard]] std::optional<u32> Offset(const u8* data, std::size_t size) const {
-        if (!buffer || data < pool.data() || size > pool.size()) {
+        if (!buffer || size > pool.size()) {
             return std::nullopt;
         }
-        const std::size_t offset = static_cast<std::size_t>(data - pool.data());
+        const auto offset =
+            reinterpret_cast<std::uintptr_t>(data) - reinterpret_cast<std::uintptr_t>(pool.data());
         if (offset > pool.size() - size) {
             return std::nullopt;
         }
@@ -72,6 +79,9 @@ public:
     }
 
 private:
+    void Import(const Instance& instance, std::span<u8> pool, bool full_pool);
+    void ExportVram(const Instance& instance, Memory::MemorySystem& system);
+    bool vertices_only{};
     std::span<u8> pool;
     vk::UniqueDeviceMemory memory;
     vk::UniqueBuffer buffer;

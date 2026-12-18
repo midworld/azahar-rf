@@ -239,6 +239,9 @@ void RestoreGlobalState(bool is_powered_on) {
     values.use_disk_shader_cache.SetGlobal(true);
     values.shaders_accurate_mul.SetGlobal(true);
     values.use_quaternion_gs.SetGlobal(true);
+#ifdef ENABLE_QT
+    values.use_shared_vram.SetGlobal(true);
+#endif
     values.use_vsync.SetGlobal(true);
     values.use_skip_duplicate_frames.SetGlobal(true);
     values.use_limit_frames_ahead_of_gpu.SetGlobal(true);

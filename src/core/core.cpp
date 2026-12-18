@@ -1028,6 +1028,11 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
     } else {
         custom_tex_manager = std::make_unique<VideoCore::CustomTexManager>(*this);
         gpu = std::make_unique<VideoCore::GPU>(*this, emu_window, secondary_window);
+#ifdef CITRA_NCE
+        if (nce_session && memory->HasSeparateVram()) {
+            nce_session->GetHost().DisableVramAlias();
+        }
+#endif
     }
     if (gsp) {
         gpu->SetInterruptHandler([gsp](Service::GSP::InterruptId interrupt_id, u64 wait_delay_ns) {

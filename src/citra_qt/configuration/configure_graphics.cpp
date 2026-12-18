@@ -31,6 +31,12 @@ ConfigureGraphics::ConfigureGraphics(QString gl_renderer, std::span<const QStrin
     ui->graphics_api_combo->setEnabled(!is_powered_on);
     ui->physical_device_combo->setEnabled(!is_powered_on);
     ui->toggle_accurate_mul->setEnabled(!is_powered_on);
+    ui->use_shared_vram->hide();
+#ifdef CITRA_SHARED_VRAM
+    ui->use_shared_vram->setEnabled(
+        !is_powered_on && !physical_devices.empty() &&
+        (!Settings::IsConfiguringGlobal() || Settings::values.use_shared_vram.UsingGlobal()));
+#endif
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     ui->stand_in_group->setEnabled(!is_powered_on && !physical_devices.empty() &&
                                    (!Settings::IsConfiguringGlobal() ||
@@ -182,6 +188,7 @@ void ConfigureGraphics::SetConfiguration() {
     ui->use_quaternion_gs->setChecked(launcher_gs.isValid()
                                          ? launcher_gs.toBool()
                                          : Settings::values.use_quaternion_gs.GetValue());
+    ui->use_shared_vram->setChecked(Settings::values.use_shared_vram.GetValue());
     ui->toggle_disk_shader_cache->setChecked(Settings::values.use_disk_shader_cache.GetValue());
     ui->toggle_vsync->setChecked(Settings::values.use_vsync.GetValue());
     ui->toggle_limit_frames_ahead_of_gpu->setChecked(
@@ -216,6 +223,12 @@ void ConfigureGraphics::ApplyConfiguration() {
         ConfigurationShared::ApplyPerGameSetting(&Settings::values.stand_in_shaders,
                                                  ui->stand_in_shaders);
     }
+#ifdef CITRA_SHARED_VRAM
+    if (!ui->use_shared_vram->isHidden() && ui->use_shared_vram->isEnabled()) {
+        ConfigurationShared::ApplyPerGameSetting(&Settings::values.use_shared_vram,
+                                                 ui->use_shared_vram, use_shared_vram);
+    }
+#endif
 #endif
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.async_presentation,
                                              ui->toggle_async_present, async_presentation);
@@ -302,6 +315,10 @@ void ConfigureGraphics::SetupPerGameUI() {
     ConfigurationShared::SetColoredComboBox(
         ui->stand_in_shaders, ui->stand_in_label,
         Settings::values.stand_in_shaders.GetValue(true) == Settings::StandInShaders::Off ? 0 : 1);
+#ifdef CITRA_SHARED_VRAM
+    ConfigurationShared::SetColoredTristate(ui->use_shared_vram, Settings::values.use_shared_vram,
+                                            use_shared_vram);
+#endif
 #endif
     ConfigurationShared::SetColoredComboBox(
         ui->graphics_api_combo, ui->graphics_api_group,
@@ -376,6 +393,9 @@ void ConfigureGraphics::SetPhysicalDeviceComboVisibility(int index) {
     ui->spirv_shader_gen->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     ui->use_quaternion_gs->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
+#ifdef CITRA_SHARED_VRAM
+    ui->use_shared_vram->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
+#endif
     ui->stand_in_group->setVisible(effective_api == Settings::GraphicsAPI::Vulkan);
 #endif
 #ifdef ENABLE_QT_RF_SCREEN_FILTERS

@@ -43,6 +43,7 @@ private:
     ConfigurationShared::CheckState use_hw_shader;
     ConfigurationShared::CheckState shaders_accurate_mul;
     ConfigurationShared::CheckState use_quaternion_gs;
+    ConfigurationShared::CheckState use_shared_vram{};
     ConfigurationShared::CheckState use_disk_shader_cache;
     ConfigurationShared::CheckState use_vsync;
     ConfigurationShared::CheckState use_skip_duplicate_frames;

@@ -341,6 +341,16 @@ private:
     /// One bit a vertex binding: set if its data is taken from the emulated memory, where the
     /// game has it, and the offset is one into guest_memory; from stream_buffer otherwise
     u16 bindings_in_guest_memory{};
+    // Stable only from SetupVertexArray until the draw is recorded or abandoned.
+    struct PendingVertex {
+        PAddr addr;
+        u32 size;
+        u8* fallback;
+        u32 offset;
+    };
+    std::array<PendingVertex, 16> pending_vertices{};
+    u16 pending_mask{};
+    bool reported_shared_draw{};
     std::array<bool, 16> enable_attributes{};
     std::array<vk::Buffer, 16> vertex_buffers;
     VertexArrayInfo vertex_info;

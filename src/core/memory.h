@@ -389,13 +389,17 @@ public:
 
     /// The emulated system's memories (FCRAM, VRAM, the New 3DS's extra RAM, the DSP's) as
     /// the one piece of host memory they are parts of, if they are kept that way: it starts
-    /// and ends on a page of the host. Every pointer to emulated memory then points into it,
-    /// which lets a host GPU that can take memory by its address use the emulated memory
-    /// where it is. Empty otherwise.
+    /// and ends on a page of the host. VRAM can later move to a separate GPU mapping.
+    /// Empty without shared backing.
     [[nodiscard]] std::span<u8> GetHostPool() const;
 
     /// An importable pool for the renderer on platforms that enable GPU sharing.
     [[nodiscard]] std::span<u8> GetHostPoolForGpu() const;
+
+    /// Only during renderer construction, before publishing any VRAM mappings to the game.
+    [[nodiscard]] std::span<u8> GetVramForSharing() const;
+    [[nodiscard]] bool InstallSharedVram(std::shared_ptr<u8> mapping);
+    [[nodiscard]] bool HasSeparateVram() const;
 
     /// The descriptor the host pool is made from, for another process to map it (native code
     /// execution), or -1. Closed by CloseHostPoolDescriptor, which has to come before a host GPU

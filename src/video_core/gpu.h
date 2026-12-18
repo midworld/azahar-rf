@@ -56,6 +56,9 @@ public:
                  Frontend::EmuWindow* secondary_window);
     ~GPU();
 
+    /// Shared vertex reads require synchronous command decoding.
+    static bool DecoderRequested();
+
     /// Sets the function to call for signalling GSP interrupts.
     void SetInterruptHandler(Service::GSP::InterruptHandler handler);
 

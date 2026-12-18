@@ -792,6 +792,9 @@ void QtConfig::ReadRendererValues() {
     ReadGlobalSetting(Settings::values.shaders_accurate_mul);
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     ReadGlobalSetting(Settings::values.use_quaternion_gs);
+#ifdef CITRA_SHARED_VRAM
+    ReadGlobalSetting(Settings::values.use_shared_vram);
+#endif
     ReadGlobalSetting(Settings::values.stand_in_shaders);
 #endif
 #ifdef ENABLE_QT_RF_SCREEN_FILTERS
@@ -1396,6 +1399,9 @@ void QtConfig::SaveRendererValues() {
     WriteGlobalSetting(Settings::values.shaders_accurate_mul);
 #if defined(__linux__) && defined(ENABLE_VULKAN)
     WriteGlobalSetting(Settings::values.use_quaternion_gs);
+#ifdef CITRA_SHARED_VRAM
+    WriteGlobalSetting(Settings::values.use_shared_vram);
+#endif
     WriteGlobalSetting(Settings::values.stand_in_shaders);
 #endif
 #ifdef ENABLE_QT_RF_SCREEN_FILTERS

@@ -13,6 +13,28 @@
 
 namespace Vulkan {
 
+/// Try only supported sources, once at startup. The full RF pool also supplies indices.
+/// A failed attempt must leave the original guest memory intact for the next source.
+enum class GuestMemorySource { Copy, HostPool, HostVram, DmaBuf };
+
+template <typename Try>
+GuestMemorySource SelectGuestMemory(bool import_host, bool have_pool, bool can_share_vram,
+                                    bool export_dma_buf, Try&& attempt) {
+    using Source = GuestMemorySource;
+    if (import_host && have_pool && attempt(Source::HostPool)) {
+        return Source::HostPool;
+    }
+    if (can_share_vram) {
+        if (import_host && attempt(Source::HostVram)) {
+            return Source::HostVram;
+        }
+        if (export_dma_buf && attempt(Source::DmaBuf)) {
+            return Source::DmaBuf;
+        }
+    }
+    return Source::Copy;
+}
+
 /**
  * Isolated zero-Vulkan page state machine for reading guest vertex and index data in place
  * (directly from GuestMemory rather than copying each draw).
@@ -39,13 +61,22 @@ public:
     /// `addr` in place
     [[nodiscard]] bool Use(PAddr addr, u32 size, u64 tick);
 
+    /// Extend the lifetime of an already accepted binding after a mid-draw submit.
+    void Retain(PAddr addr, u32 size, u64 tick);
+    static bool SharesPage(PAddr a, u32 a_size, PAddr b, u32 b_size);
+
     /// The emulation is about to write the stretch. Returns the tick the GPU has to be done
     /// with before it may, zero if there is nothing to wait for. `gpu_tick` is how far the
     /// GPU is known to have come.
     [[nodiscard]] u64 OnWrite(PAddr addr, u32 size, u64 gpu_tick);
 
     /// The emulation reads the stretch the long way
-    void OnRead(PAddr addr, u32 size);
+    void OnRead(PAddr addr, u32 size, u64 gpu_tick);
+
+    /// Wait for outstanding reads before clearing all watches.
+    [[nodiscard]] u64 LastUse() const {
+        return last_use;
+    }
 
     /// A write waited this long for the GPU
     void NoteWait(std::chrono::nanoseconds duration) {
@@ -87,6 +118,7 @@ private:
 
     [[nodiscard]] std::optional<std::pair<u32, u32>> PagesOf(PAddr addr, u32 size) const;
     [[nodiscard]] static PAddr AddressOf(u32 page);
+    void UpdateWatch(u32 first, u32 count, bool enable);
     void GiveUp(u32 index);
 
     Mark mark;
@@ -95,6 +127,7 @@ private:
     std::vector<Page> pages;
     u32 frame{};
     u32 watched{};
+    u64 last_use{};
     u64 generation{1};
     // Since the last line in the log
     u32 report_frames{};

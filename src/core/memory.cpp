@@ -157,12 +157,17 @@ std::unique_ptr<Common::SharedBacking> MakeHostBacking() {
 /// memory of its own
 class RamBlock {
 public:
-    RamBlock(const Common::SharedBacking* backing, std::size_t offset, std::size_t size) {
+    RamBlock(const Common::SharedBacking* backing, std::size_t offset, std::size_t size,
+             std::size_t alignment = 1) {
         if (backing) {
             pointer = backing->Data() + offset;
         } else {
-            own = std::make_unique<u8[]>(size);
-            pointer = own.get();
+            // The JIT can use a standalone VRAM allocation. Give Vulkan a page-aligned
+            // range without opting into the native runner's shared address space.
+            own = std::make_unique<u8[]>(size + alignment - 1);
+            void* start = own.get();
+            std::size_t space = size + alignment - 1;
+            pointer = static_cast<u8*>(std::align(alignment, size, start, space));
         }
     }
 
@@ -430,7 +435,13 @@ public:
     // Visual Studio would try to allocate these on compile time
     // if they are std::array which would exceed the memory limit.
     RamBlock fcram{backing.get(), BACKING_FCRAM, Memory::FCRAM_N3DS_SIZE};
-    RamBlock vram{backing.get(), BACKING_VRAM, Memory::VRAM_SIZE};
+    // Standalone VRAM also needs to start on a host page on 16 and 64 KiB systems.
+    RamBlock vram{backing.get(), BACKING_VRAM, Memory::VRAM_SIZE, 64 * 1024};
+    // A DMA-BUF mapping must outlive the renderer, just like the other RAM blocks.
+    std::shared_ptr<u8> shared_vram;
+    u8* Vram() const {
+        return shared_vram ? shared_vram.get() : vram.get();
+    }
     RamBlock n3ds_extra_ram{backing.get(), BACKING_N3DS, Memory::N3DS_EXTRA_RAM_SIZE};
     RamBlock dsp_ram{backing.get(), BACKING_DSP, Memory::DSP_RAM_SIZE};
 
@@ -922,7 +933,7 @@ public:
     const u8* GetPtr(Region r) const {
         switch (r) {
         case Region::VRAM:
-            return vram.get();
+            return Vram();
         case Region::DSP:
             return dsp_ram.get();
         case Region::FCRAM:
@@ -937,7 +948,7 @@ public:
     u8* GetPtr(Region r) {
         switch (r) {
         case Region::VRAM:
-            return vram.get();
+            return Vram();
         case Region::DSP:
             return dsp_ram.get();
         case Region::FCRAM:
@@ -1237,7 +1248,7 @@ private:
     void serialize(Archive& ar, const unsigned int file_version) {
         bool save_n3ds_ram = Settings::values.is_new_3ds.GetValue();
         ar & save_n3ds_ram;
-        ar& boost::serialization::make_binary_object(vram.get(), Memory::VRAM_SIZE);
+        ar& boost::serialization::make_binary_object(Vram(), Memory::VRAM_SIZE);
         ar& boost::serialization::make_binary_object(
             fcram.get(), save_n3ds_ram ? Memory::FCRAM_N3DS_SIZE : Memory::FCRAM_SIZE);
         ar& boost::serialization::make_binary_object(
@@ -1351,7 +1362,33 @@ std::span<u8> MemorySystem::GetHostPool() const {
 }
 
 std::span<u8> MemorySystem::GetHostPoolForGpu() const {
-    return WantsSharedGpuMemory() ? GetHostPool() : std::span<u8>{};
+    return WantsSharedGpuMemory() && !HasSeparateVram() ? GetHostPool() : std::span<u8>{};
+}
+
+std::span<u8> MemorySystem::GetVramForSharing() const {
+    // A MemoryRef caches its pointer. Even one existing process or reference is
+    // sufficient reason to keep the original backing (e.g. LLE service startup).
+    if (impl->current_page_table || !impl->page_table_list.empty() ||
+        impl->vram_mem.use_count() != 1 || HasSeparateVram()) {
+        return {};
+    }
+    return {impl->Vram(), VRAM_SIZE};
+}
+
+bool MemorySystem::InstallSharedVram(std::shared_ptr<u8> mapping) {
+    const auto original = GetVramForSharing();
+    if (!mapping || original.empty()) {
+        return false;
+    }
+    // A separate mapping is outside SharedBacking. WalkRuns will leave VRAM
+    // unmapped in host views and mirrors, so accesses go through MemorySystem.
+    std::memcpy(mapping.get(), original.data(), original.size());
+    impl->shared_vram = std::move(mapping);
+    return true;
+}
+
+bool MemorySystem::HasSeparateVram() const {
+    return impl->shared_vram != nullptr;
 }
 
 int MemorySystem::GetHostPoolDescriptor() const {
@@ -2436,6 +2473,12 @@ void MemorySystem::DropGpuSnapshot() {
 }
 
 const u8* MemorySystem::GpuRead(PAddr addr, u32 size) {
+    // A partial vertex or index array must take the unmapped-data path. Textures
+    // request only the valid prefix and pad the rest before decoding.
+    if (addr - VRAM_PADDR <= VRAM_SIZE && size > VRAM_PADDR_END - addr &&
+        (!impl->backing || HasSeparateVram())) {
+        return nullptr;
+    }
     return impl->gpu_guard.GpuRead(addr, size, GetPhysicalPointer(addr));
 }
 

@@ -119,6 +119,11 @@ public:
         return control->cores[index];
     }
 
+    /// Before the first Run, disable the runner's fallback alias of the original VRAM.
+    void DisableVramAlias() {
+        control->watch.vram_pages = 0;
+    }
+
     std::uint32_t Features() const {
         return control->features;
     }

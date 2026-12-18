@@ -275,6 +275,7 @@ if (ENABLE_QT)
         "calloutFlags"
         "showConsole"
         "bypass_audio_effects"
+        "use_shared_vram"
     )
         set(SETTING_KEY_LIST "${SETTING_KEY_LIST}\n\"${KEY}\",")
         set(SETTING_KEY_DEFINITIONS "${SETTING_KEY_DEFINITIONS}\nDEFINE_KEY(${KEY})")

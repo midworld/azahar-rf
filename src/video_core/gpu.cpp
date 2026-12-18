@@ -172,6 +172,10 @@ static LinuxFeed RequestedFeed() {
 #endif
 }
 
+bool GPU::DecoderRequested() {
+    return RequestedFeed() == LinuxFeed::Decoder;
+}
+
 static bool WantsDecoderThread(const RendererBase& renderer, bool debugging) {
 #if defined(__ANDROID__) && defined(__aarch64__)
     return true;

@@ -15,6 +15,7 @@
 #include "common/trace_markers.h"
 #include "core/frontend/emu_window.h"
 #include "video_core/custom_textures/custom_format.h"
+#include "video_core/gpu.h"
 #include "video_core/renderer_vulkan/vk_image_memory.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
@@ -490,7 +491,7 @@ bool Instance::CreateDevice() {
         return false;
     }
 
-    boost::container::static_vector<const char*, 25> enabled_extensions;
+    boost::container::static_vector<const char*, 27> enabled_extensions;
     const auto add_extension = [&](std::string_view extension, bool blacklist = false,
                                    std::string_view reason = "") -> bool {
         const auto result =
@@ -547,6 +548,16 @@ bool Instance::CreateDevice() {
         add_extension(VK_EXT_SHADER_STENCIL_EXPORT_EXTENSION_NAME, (without & 4) != 0, left_out);
     external_memory_host =
         add_extension(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, (without & 8) != 0, left_out);
+#ifdef CITRA_SHARED_VRAM
+#ifdef ENABLE_QT
+    shared_vram =
+        Settings::values.use_shared_vram.GetValue() && !VideoCore::GPU::DecoderRequested();
+#else
+    shared_vram = true;
+#endif
+    dma_buf = shared_vram && add_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
+              add_extension(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+#endif
     tooling_info = add_extension(VK_EXT_TOOLING_INFO_EXTENSION_NAME, is_moltenvk,
                                  "function pointer is not exposed by MoltenVK");
     const bool has_timeline_semaphores =

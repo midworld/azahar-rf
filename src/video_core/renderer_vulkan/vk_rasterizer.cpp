@@ -2,6 +2,7 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <bit>
 #include <cmath>
 #include "common/alignment.h"
 #include "common/checked.h"
@@ -12,6 +13,7 @@
 #include "common/logging/log.h"
 #include "common/math_util.h"
 #include "common/microprofile.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/trace_markers.h"
 #include "core/core.h"
@@ -81,7 +83,7 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
                      TextureBufferSize(instance)},
       texture_lf_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformTexelBuffer,
                         TextureBufferSize(instance)},
-      guest_memory{instance, memory.GetHostPoolForGpu()},
+      guest_memory{instance, memory, stream_buffer.IsCoherent()},
       in_place_data{
           [this](PAddr addr, u32 size, bool watch) {
               this->memory.RasterizerMarkRegionWatched(addr, size, watch);
@@ -424,6 +426,36 @@ void RasterizerVulkan::SetupVertexArray() {
         data_watch.NoteDraw();
     }
 
+    // An expanded three-component fetch may reach into the next binding. In that
+    // case keep the original layout for every stream of this draw.
+    constexpr u32 min_shared_bytes = 8_KiB;
+    const auto fits = [&] {
+        for (const auto& attr : vertex_attributes.attribute_loaders) {
+            if (!attr.byte_count || !attr.component_count) {
+                continue;
+            }
+            u32 pos = 0;
+            for (u32 i = 0; i < attr.component_count && i < 12; ++i) {
+                const u32 id = attr.GetComponent(i);
+                if (id >= 12) {
+                    pos = Common::AlignUp(pos, 4) + 4 * (id - 11);
+                    continue;
+                }
+                const u32 elem = vertex_attributes.GetElementSizeInBytes(id);
+                const u32 count = vertex_attributes.GetNumElements(id);
+                const auto& traits = instance.GetTraits(vertex_attributes.GetFormat(id), count);
+                pos = Common::AlignUp(pos, elem);
+                if (pos + elem * (traits.needs_emulation ? 4 : count) > attr.byte_count) {
+                    return false;
+                }
+                pos += elem * count;
+            }
+        }
+        return true;
+    };
+
+    const bool share_vertices =
+        guest_memory.VerticesOnly() && vs_input_size >= min_shared_bytes && fits();
     u32 buffer_offset = 0;
     for (const auto& loader : vertex_attributes.attribute_loaders) {
         if (loader.component_count == 0 || loader.byte_count == 0) {
@@ -502,7 +534,8 @@ void RasterizerVulkan::SetupVertexArray() {
         // address the copy below would not put it at either: one that is no multiple of four,
         // which a device may refuse for an attribute of that size.
         std::optional<u32> in_place;
-        if (aligned_stride == loader.byte_count) {
+        if (aligned_stride == loader.byte_count &&
+            (!guest_memory.VerticesOnly() || (share_vertices && data_size >= min_shared_bytes))) {
             in_place = guest_memory.Offset(src_ptr, data_size);
             // And only what the game leaves alone: the GPU reads it later than now
             if (in_place && (*in_place % 4 != 0 || !MayReadInPlace(data_addr, data_size))) {
@@ -514,6 +547,13 @@ void RasterizerVulkan::SetupVertexArray() {
                                scheduler.CurrentTick());
         }
         if (in_place) {
+            if (share_vertices) {
+                // Keep the original stream slot until the last possible writeback.
+                pending_vertices[layout.binding_count] = {data_addr, data_size, dst_ptr,
+                                                          array_offset + buffer_offset};
+                pending_mask |= static_cast<u16>(1u << layout.binding_count);
+                buffer_offset += Common::AlignUp(data_size, 4);
+            }
             bindings_in_guest_memory |= static_cast<u16>(1u << layout.binding_count);
             binding_offsets[layout.binding_count++] = *in_place;
             continue;
@@ -808,6 +848,7 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed, const VideoCore::Dra
         site_matches = false;
         return true;
     }
+    SCOPE_EXIT({ pending_mask = 0; });
     SetupVertexArray();
 
     if (!SetupVertexShader() || !SetupGeometryShader()) {
@@ -903,6 +944,18 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         LogWaitingDraw("its pipeline", "drawn with the stand-in");
     }
 
+    KeepPassOpen();
+    // Setup of a later attribute or render pass can finish the original submission.
+    // Protect each surviving binding through the submission containing this draw.
+    for (u32 mask = pending_mask; mask; mask &= mask - 1) {
+        const auto& binding = pending_vertices[std::countr_zero(mask)];
+        in_place_data.Retain(binding.addr, binding.size, scheduler.CurrentTick());
+    }
+    if (pending_mask && !reported_shared_draw) {
+        LOG_INFO(Render_Vulkan, "Drawing with shared VRAM vertices");
+        reported_shared_draw = true;
+    }
+    pending_mask = 0;
     HeldDraw draw{};
     draw.info = stood_in ? stand_in_info : pipeline_info;
     draw.pipeline = pipeline;
@@ -918,7 +971,6 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     };
     draw.index = index_binding;
     draw.reads_target = own_pixel != 0;
-    KeepPassOpen();
     HoldOrRecord(draw);
     draw_recorded = true;
     if (stood_in) {
@@ -1031,7 +1083,7 @@ void RasterizerVulkan::SetupIndexArray() {
 
     // The indices as the game has them, if the device can read them there
     std::optional<u32> in_place;
-    if (!index_u8 || native_u8) {
+    if (!guest_memory.VerticesOnly() && (!index_u8 || native_u8)) {
         in_place = guest_memory.Offset(index_data, index_buffer_size);
         if (in_place &&
             ((!index_u8 && *in_place % 2 != 0) || !MayReadInPlace(index_addr, index_buffer_size))) {
@@ -2176,7 +2228,9 @@ void RasterizerVulkan::SubmitPendingWork() {
 void RasterizerVulkan::FlushRegion(PAddr addr, u32 size) {
     CHECKED_GPU_SIDE("RasterizerVulkan::FlushRegion");
     if (!reading_draw_data) {
-        in_place_data.OnRead(addr, size);
+        if (!pending_mask && guest_memory.IsValid()) {
+            in_place_data.OnRead(addr, size, scheduler.GetMasterSemaphore()->KnownGpuTick());
+        }
         if ((Common::TraceMarkers::Experiments2() & Common::TraceMarkers::MeasureCommandLists) !=
                 0 &&
             res_cache.HoldsNewer(addr, size)) [[unlikely]] {
@@ -2201,6 +2255,19 @@ bool RasterizerVulkan::MayReadInPlace(PAddr addr, u32 size) {
 }
 
 void RasterizerVulkan::WaitForDataInPlace(PAddr addr, u32 size) {
+    // Cache writebacks can happen between choosing a binding and recording its
+    // draw. Save the old bytes before the page is unwatched. The original slot
+    // was reserved in a coherent stream and has not been submitted for reading.
+    for (u32 mask = pending_mask; mask; mask &= mask - 1) {
+        const auto index = std::countr_zero(mask);
+        const auto& binding = pending_vertices[index];
+        if (Vulkan::InPlaceData::SharesPage(binding.addr, binding.size, addr, size)) {
+            std::memcpy(binding.fallback, memory.GetPhysicalPointer(binding.addr), binding.size);
+            binding_offsets[index] = binding.offset;
+            pending_mask &= ~(1u << index);
+            bindings_in_guest_memory &= ~(1u << index);
+        }
+    }
     const u64 tick =
         in_place_data.OnWrite(addr, size, scheduler.GetMasterSemaphore()->KnownGpuTick());
     if (tick == 0) {
@@ -2243,6 +2310,10 @@ void RasterizerVulkan::ClearAll(bool flush) {
     renderpass_cache.ResetForStateLoad();
     bound_target.valid = false;
     res_cache.ClearAll(flush);
+    if (const auto last = in_place_data.LastUse();
+        last > scheduler.GetMasterSemaphore()->KnownGpuTick()) {
+        scheduler.Wait(last);
+    }
     in_place_data.Reset();
 }
 

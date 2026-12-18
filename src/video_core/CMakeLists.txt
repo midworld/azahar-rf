@@ -201,6 +201,10 @@ if (ENABLE_OPENGL)
     target_link_libraries(video_core PRIVATE glad)
 endif()
 if (ENABLE_VULKAN)
+    if ("arm64" IN_LIST ARCHITECTURE AND NOT ENABLE_LIBRETRO AND
+        (ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT)))
+        target_compile_definitions(video_core PUBLIC CITRA_SHARED_VRAM=1)
+    endif()
     target_sources(video_core PRIVATE
         renderer_vulkan/pica_to_vk.h
         renderer_vulkan/renderer_vulkan.cpp
