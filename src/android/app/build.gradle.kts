@@ -100,6 +100,11 @@ android {
                     // and a second renderer is a second path through all of that
                     "-DENABLE_OPENGL=OFF"
                 )
+                // Independent build switches. Always pass OFF when a previous opt-in is removed.
+                listOf("ENABLE_VK_DISTANCE_CULL").forEach { flag ->
+                    val value = providers.gradleProperty(flag).getOrElse("OFF")
+                    arguments("-D$flag=$value")
+                }
             }
         }
 

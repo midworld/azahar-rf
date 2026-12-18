@@ -24,10 +24,28 @@
 #include "video_core/renderer_vulkan/vk_stand_in_config.h"
 #include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/shader_gen.h"
+#include "video_core/shader/generator/shader_uniforms.h"
 #include "video_core/shader/generator/spv_vs_shader_gen.h"
 #include "video_core/utils.h"
 
 namespace {
+
+TEST_CASE("Distance attenuation skips only an exactly zero suffix", "[video_core][distance_lut]") {
+    using Pica::Shader::Generator::DistanceZeroFrom;
+    struct Entry {
+        unsigned value;
+        unsigned difference;
+    };
+    std::array<Entry, 256> table{};
+    CHECK(DistanceZeroFrom(table) == 0.f);
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        const f32 expected = i == 255 ? 2.f : static_cast<f32>(i + 1) / 256.f;
+        table[i] = {0, 1};
+        CHECK(DistanceZeroFrom(table) == expected);
+        table[i] = {1, 0};
+        CHECK(DistanceZeroFrom(table) == expected);
+    }
+}
 
 TEST_CASE("DepthFirstPolicy A/B trial turns, win margin, and loss backoff", "[video_core]") {
     using Policy = Vulkan::DepthFirstPolicy;

@@ -506,6 +506,66 @@ void FragmentModule::WriteLighting() {
             light_vector = light_config.directional ? light_position
                                                     : OpFAdd(vec_ids.Get(3), light_position, view);
             light_distance = OpLength(f32_id, light_vector);
+        }
+
+        // A term whose colour is black adds nothing: it is left out, with what only feeds it
+        const bool spec0_used = !light_config.specular_0_zero;
+        const bool spec1_used = !light_config.specular_1_zero;
+        const bool diffuse_used = !light_config.diffuse_zero;
+        const bool ambient_used = !light_config.ambient_zero;
+        const bool primary_used = diffuse_used || ambient_used;
+        const bool secondary_used = spec0_used || spec1_used;
+        const bool light_used = primary_used || secondary_used;
+
+        const bool facing_scales_all =
+            !ambient_used && (!secondary_used || lighting.clamp_highlights);
+        // (Worth a branch only where a table is looked up in the block)
+        const auto looked_up = [&](const LutConfig& lut, LightingRegs::LightingSampler sampler) {
+            return lut.enable && lut.flat == LutConfig::FlatNone &&
+                   LightingRegs::IsLightingSamplerSupported(lighting.config, sampler);
+        };
+        const bool block_looks_up =
+            (spec0_used &&
+             looked_up(lighting.lut_d0, LightingRegs::LightingSampler::Distribution0)) ||
+            (spec1_used &&
+             (looked_up(lighting.lut_d1, LightingRegs::LightingSampler::Distribution1) ||
+              looked_up(lighting.lut_rr, LightingRegs::LightingSampler::ReflectRed) ||
+              looked_up(lighting.lut_rg, LightingRegs::LightingSampler::ReflectGreen) ||
+              looked_up(lighting.lut_rb, LightingRegs::LightingSampler::ReflectBlue)));
+        // Limit this shortcut to lights which already skip the entire RGB block
+        // on zero attenuation. Exclude Fresnel alpha and any spot coordinate that
+        // needs normalization of the view or half vector (possibly zero).
+#ifdef ENABLE_VK_DISTANCE_CULL
+        const bool safe_spot = !light_config.spot_atten_enable || light_config.spot_one ||
+                               lighting.lut_sp.type == LightingRegs::LightingLutInput::SP;
+        const bool early = light_blocks && light_used && block_looks_up && !facing_scales_all &&
+                           !light_config.directional && light_config.dist_atten_enable && safe_spot &&
+                           !(light_index + 1 == lighting.src_num && lighting.lut_fr.enable);
+#else
+        constexpr bool early = false;
+#endif
+        Id early_head{}, early_body{}, early_merge{}, early_pos{};
+        const Id initial_diffuse = diffuse_sum, initial_specular = specular_sum;
+        if (early) {
+            const Id scale = GetLightMember(8);
+            const Id bias = GetLightMember(7);
+            const Id raw = OpFma(f32_id, scale, light_distance, bias);
+            early_pos = OpFClamp(f32_id, raw, ConstF32(0.f), ConstF32(1.f));
+            const Id tail = GetLightMember(9);
+            const Id in_tail = OpFOrdGreaterThanEqual(bool_id, early_pos, tail);
+            const Id bounded = OpFOrdLessThan(bool_id, OpFAbs(f32_id, raw), ConstF32(1.e30f));
+            const Id positive = OpFOrdGreaterThan(bool_id, light_distance, ConstF32(0.f));
+            const Id skip = OpLogicalAnd(bool_id, in_tail, OpLogicalAnd(bool_id, bounded, positive));
+            early_head = OpLabel();
+            early_body = OpLabel();
+            early_merge = OpLabel();
+            OpBranch(early_head);
+            AddLabel(early_head);
+            OpSelectionMerge(early_merge, spv::SelectionControlMask::MaskNone);
+            OpBranchConditional(skip, early_merge, early_body);
+            AddLabel(early_body);
+        }
+        if (!light_config.directional || legacy_rounding) {
             light_vector = OpNormalize(vec_ids.Get(3), light_vector);
         }
 
@@ -525,25 +585,19 @@ void FragmentModule::WriteLighting() {
             clamp_highlights = OpFSign(f32_id, dot_product);
         }
 
-        // A term whose colour is black adds nothing: it is left out, with what only feeds it
-        const bool spec0_used = !light_config.specular_0_zero;
-        const bool spec1_used = !light_config.specular_1_zero;
-        const bool diffuse_used = !light_config.diffuse_zero;
-        const bool ambient_used = !light_config.ambient_zero;
-        const bool primary_used = diffuse_used || ambient_used;
-        const bool secondary_used = spec0_used || spec1_used;
-        const bool light_used = primary_used || secondary_used;
-
         // If enabled, compute distance attenuation value
         Id dist_atten{ConstF32(1.f)};
         // Whether an attenuation of the light comes out of a table, and so can be zero
         bool attenuated = false;
         if (light_used && light_config.dist_atten_enable) {
             attenuated = true;
-            const Id dist_atten_scale{GetLightMember(8)};
-            const Id dist_atten_bias{GetLightMember(7)};
-            const Id index{OpFma(f32_id, dist_atten_scale, light_distance, dist_atten_bias)};
-            const Id clamped_index{OpFClamp(f32_id, index, ConstF32(0.f), ConstF32(1.f))};
+            Id clamped_index = early_pos;
+            if (!early) {
+                const Id dist_atten_scale{GetLightMember(8)};
+                const Id dist_atten_bias{GetLightMember(7)};
+                const Id index{OpFma(f32_id, dist_atten_scale, light_distance, dist_atten_bias)};
+                clamped_index = OpFClamp(f32_id, index, ConstF32(0.f), ConstF32(1.f));
+            }
             const Id sampler{ConstS32(
                 static_cast<s32>(LightingRegs::DistanceAttenuationSampler(light_config.num)))};
             dist_atten = lookup_lighting_lut_unsigned(sampler, clamped_index);
@@ -596,21 +650,6 @@ void FragmentModule::WriteLighting() {
         // the fewer values a shader holds (Adreno) holds one light's at a time, not those of all
         // lights side by side as its compiler orders them otherwise. (Not zero or not a number:
         // what the terms come to then is left to them, as before.)
-        const bool facing_scales_all =
-            !ambient_used && (!secondary_used || lighting.clamp_highlights);
-        // (Worth a branch only where a table is looked up in the block)
-        const auto looked_up = [&](const LutConfig& lut, LightingRegs::LightingSampler sampler) {
-            return lut.enable && lut.flat == LutConfig::FlatNone &&
-                   LightingRegs::IsLightingSamplerSupported(lighting.config, sampler);
-        };
-        const bool block_looks_up =
-            (spec0_used &&
-             looked_up(lighting.lut_d0, LightingRegs::LightingSampler::Distribution0)) ||
-            (spec1_used &&
-             (looked_up(lighting.lut_d1, LightingRegs::LightingSampler::Distribution1) ||
-              looked_up(lighting.lut_rr, LightingRegs::LightingSampler::ReflectRed) ||
-              looked_up(lighting.lut_rg, LightingRegs::LightingSampler::ReflectGreen) ||
-              looked_up(lighting.lut_rb, LightingRegs::LightingSampler::ReflectBlue)));
         const bool in_block =
             light_blocks && light_used && block_looks_up && (facing_scales_all || attenuated);
         Id block_head{};
@@ -762,6 +801,19 @@ void FragmentModule::WriteLighting() {
             if (secondary_used) {
                 specular_sum =
                     OpPhi(vec_ids.Get(4), specular_sum, block_body, specular_before, block_head);
+            }
+        }
+        if (early) {
+            const Id predecessor = in_block ? block_merge : early_body;
+            OpBranch(early_merge);
+            AddLabel(early_merge);
+            if (primary_used) {
+                diffuse_sum = OpPhi(vec_ids.Get(4), diffuse_sum, predecessor,
+                                     initial_diffuse, early_head);
+            }
+            if (secondary_used) {
+                specular_sum = OpPhi(vec_ids.Get(4), specular_sum, predecessor,
+                                     initial_specular, early_head);
             }
         }
     }
@@ -1942,7 +1994,7 @@ void FragmentModule::DefineEntryPoint() {
 void FragmentModule::DefineUniformStructs() {
     const Id light_src_struct_id{TypeStruct(vec_ids.Get(3), vec_ids.Get(3), vec_ids.Get(3),
                                             vec_ids.Get(3), vec_ids.Get(3), f32_id, vec_ids.Get(3),
-                                            f32_id, f32_id)};
+                                            f32_id, f32_id, f32_id)};
 
     const Id light_src_array_id{TypeArray(light_src_struct_id, ConstU32(NUM_LIGHTS))};
     const Id lighting_lut_array_id{TypeArray(ivec_ids.Get(4), ConstU32(NUM_LIGHTING_SAMPLERS / 4))};
@@ -1956,7 +2008,7 @@ void FragmentModule::DefineUniformStructs() {
         light_src_array_id, const_color_array_id, vec_ids.Get(4), vec_ids.Get(3),
         border_color_array_id, vec_ids.Get(4), border_color_array_id)};
 
-    constexpr std::array light_src_offsets{0u, 16u, 32u, 48u, 64u, 76u, 80u, 92u, 96u};
+    constexpr std::array light_src_offsets{0u, 16u, 32u, 48u, 64u, 76u, 80u, 92u, 96u, 100u};
     // The last member is tex_size, an array of the shape of the border colours
     constexpr std::array shader_data_offsets{0u,   4u,    8u,    12u,   16u,   20u,   24u,  28u,
                                              32u,  36u,   40u,   44u,   48u,   52u,   56u,  60u,

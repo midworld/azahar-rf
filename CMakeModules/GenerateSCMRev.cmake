@@ -53,6 +53,9 @@ endforeach()
 if (ENABLE_FREECAM)
     set(COMBINED "${COMBINED}ENABLE_FREECAM")
 endif()
+if (ENABLE_VK_DISTANCE_CULL)
+    string(APPEND COMBINED "ENABLE_VK_DISTANCE_CULL")
+endif()
 string(MD5 SHADER_CACHE_VERSION "${COMBINED}")
 
 # The recompiler keeps the machine code it makes between runs (core/arm/dynarmic/jit_code_cache).

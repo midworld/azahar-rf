@@ -2653,6 +2653,13 @@ void RasterizerVulkan::SyncAndUploadLUTsLF() {
             flat = flat && source_lut[i].difference == 0 &&
                    source_lut[i].value == source_lut[0].value;
         }
+#ifdef ENABLE_VK_DISTANCE_CULL
+        constexpr u32 first = static_cast<u32>(Pica::LightingRegs::LightingSampler::DistanceAttenuation);
+        if (index >= first && index - first < std::size(fs_data.light_src)) {
+            fs_data.light_src[index - first].dist_atten_zero_from =
+                Pica::Shader::Generator::DistanceZeroFrom(source_lut);
+        }
+#endif
         lut_flat_value[index] = flat ? static_cast<s32>(source_lut[0].value.Value()) : -1;
         // (Census: an entry goes on the piece of the one before it where it has its slope and
         // begins where that one ends, to half a step of the table's values)

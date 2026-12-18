@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include "common/vector_math.h"
 #include "video_core/pica/regs_lighting.h"
 
@@ -27,7 +28,21 @@ struct LightSrc {
     alignas(16) Common::Vec3f spot_direction; // negated
     f32 dist_atten_bias;
     f32 dist_atten_scale;
+    f32 dist_atten_zero_from = 2.f; // outside [0,1] until the table has been uploaded
 };
+static_assert(offsetof(LightSrc, dist_atten_zero_from) == 100);
+static_assert(sizeof(LightSrc) == 112);
+
+// The final bin also supplies the interpolation at 1. Both its base and its
+// slope must be zero. Endpoints are multiples of 1/256, exactly representable.
+template <typename Entry>
+constexpr f32 DistanceZeroFrom(const std::array<Entry, 256>& table) {
+    std::size_t end = table.size();
+    while (end && table[end - 1].value == 0 && table[end - 1].difference == 0) {
+        --end;
+    }
+    return end == table.size() ? 2.f : static_cast<f32>(end) / 256.f;
+}
 
 /**
  * Uniform structure for the Uniform Buffer Object, all vectors must be 16-byte aligned
