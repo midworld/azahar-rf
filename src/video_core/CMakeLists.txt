@@ -201,6 +201,9 @@ if (ENABLE_OPENGL)
     target_link_libraries(video_core PRIVATE glad)
 endif()
 if (ENABLE_VULKAN)
+    if (NOT ENABLE_LIBRETRO AND (ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT)))
+        target_compile_definitions(video_core PRIVATE RF_SELECTIVE_DEPTH)
+    endif()
     if (ENABLE_VK_DISTANCE_CULL)
         target_compile_definitions(video_core PRIVATE ENABLE_VK_DISTANCE_CULL)
     endif()
@@ -217,6 +220,7 @@ if (ENABLE_VULKAN)
         renderer_vulkan/vk_clear_substitution.h
         renderer_vulkan/vk_common.cpp
         renderer_vulkan/vk_common.h
+        renderer_vulkan/vk_depth_coverage.h
         renderer_vulkan/vk_depth_first.h
         renderer_vulkan/vk_depth_first_policy.h
         renderer_vulkan/vk_descriptor_update_queue.cpp

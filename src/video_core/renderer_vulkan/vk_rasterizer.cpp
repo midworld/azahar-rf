@@ -161,6 +161,15 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
                  ? "always from its second image (the driver draws a pass that reads what it "
                    "writes one primitive at a time)"
                  : "from the framebuffer where its second image would have to copy");
+    if (instance.HasPreciseOcclusionQueries() && !depth_first_by_default &&
+        instance.IsGraphicsPipelineLibrarySupported() &&
+        !(Common::TraceMarkers::Experiments2() & (Common::TraceMarkers::MonolithicPipelines |
+                                                 Common::TraceMarkers::RebuildPipelinesInOnePiece))) {
+        depth_first->selective = std::make_unique<DepthFirst::Selective>();
+        renderpass_cache.SetBeforePassBegins([this](const RenderPass& pass) {
+            BeginCoveragePass(pass);
+        });
+    }
     renderpass_cache.SetBeforePassEnds([this] { PassEnds(); });
 
     // The stand-in fragment shader, where it is asked for: as it comes, where the GPU can shade
@@ -241,6 +250,11 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
 
 RasterizerVulkan::~RasterizerVulkan() {
     // (The render manager outlives this: a pass it ends from here on has nothing held)
+    renderpass_cache.SetBeforePassBegins({});
+    if (const auto& s = depth_first->selective) {
+        LOG_INFO(Render_Vulkan, "Selective depth: {} probes, {} extra depth draws", s->probes,
+                 s->primes);
+    }
     renderpass_cache.SetBeforePassEnds({});
 }
 
@@ -969,6 +983,9 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         .in_guest_memory = bindings_in_guest_memory,
         .is_indexed = is_indexed,
     };
+    if (stood_in && depth_first->selective) {
+        depth_first->selective->eligible = false;
+    }
     draw.index = index_binding;
     draw.reads_target = own_pixel != 0;
     HoldOrRecord(draw);
@@ -1744,6 +1761,23 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
                                 depth_range.has_value() &&
                                 (alpha_test.enable == 0 || alpha_test.func == Func::Always) &&
                                 scissor_outside_shader && !regs.rasterizer.clip_enable;
+        // In a run of RGB replacements, destination alpha is constant at each sample.
+        // No draw can see the RGB of another. Replaying a future depth can only reject
+        // fragments it will replace. Keep LEQUAL and the original order for all ties.
+        if (const auto& s = depth_first->selective) {
+            s->eligible = accelerate && usual && !depth_stencil.stencil_test_enable &&
+                          writes_depth && func == Func::LessThanOrEqual && needs_color_fb &&
+                          needs_depth_fb && framebuffer->color_id && framebuffer->depth_id &&
+                          framebuffer->Samples() == 1 && !color_unused && !own_pixel &&
+                          depth_range.has_value() && scissor_outside_shader &&
+                          !regs.rasterizer.clip_enable &&
+                          (alpha_test.enable == 0 || alpha_test.func == Func::Always) &&
+                          !blending.rgb_blend_emulation && !blending.alpha_blend_emulation &&
+                          blending.color_write_mask == 7 && blending.blend_enable &&
+                          blending.dst_color_blend_factor == Factor::Zero &&
+                          blending.src_color_blend_factor == Factor::DestAlpha &&
+                          blending.color_blend_eq == Equation::Add;
+        }
         depth_first->host_scissor = host_scissor;
     }
 
@@ -2322,6 +2356,9 @@ void RasterizerVulkan::ResetHeuristics() {
     scene_draws = 0;
     scene_tick = 0;
     if (depth_first) {
+        if (depth_first->selective) {
+            depth_first->selective->Reset();
+        }
         depth_first->policy.Reset();
     }
     for (DrawSite& entry : draw_sites) {
@@ -2824,6 +2861,13 @@ void RasterizerVulkan::SwitchDiskResources(u64 title_id) {
     }
 
     pipeline_cache.SetAccurateMul(accurate_mul);
+    if (const auto& s = depth_first->selective;
+        s && s->pool && pipeline_cache.GetProgramID() != title_id) {
+        // SwitchCache may destroy the previous applet's pipelines. Submit held draws
+        // and retire their references before releasing the old cache.
+        scheduler.Finish();
+        s->Reset();
+    }
     pipeline_cache.SwitchCache(title_id, stop_loading, switch_disk_resources_callback);
 
     if (switch_disk_resources_callback) {

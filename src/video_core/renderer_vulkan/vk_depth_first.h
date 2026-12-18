@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "common/common_types.h"
+#include "video_core/renderer_vulkan/vk_depth_coverage.h"
 #include "video_core/renderer_vulkan/vk_depth_first_policy.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
@@ -44,6 +45,33 @@ struct RasterizerVulkan::DepthFirst {
     using Target = DepthFirstPolicy::Target;
     static constexpr u32 MIN_ELIGIBLE = DepthFirstPolicy::Thresholds::MIN_ELIGIBLE;
 
+    struct Selective {
+        DepthCoverage coverage;
+        DepthCoverage::Target target{}, pending{};
+        DepthCoverage::History* history{};
+        vk::UniqueQueryPool pool;
+        std::array<DepthCoverage::Key, DepthCoverage::LIMIT> keys{};
+        u64 tick{};
+        u32 sampled{}, streak{};
+        u64 probes{}, primes{};
+        bool probe{}, eligible{}, unavailable{};
+
+        void EndPass() {
+            target = {};
+            history = nullptr;
+            probe = false;
+            streak = 0;
+        }
+
+        void Reset() {
+            EndPass();
+            coverage = {};
+            // Ignore the old scene's results, but its pool stays busy through tick.
+            sampled = 0;
+        }
+    };
+    std::unique_ptr<Selective> selective;
+    bool priming{};
     DepthFirstPolicy policy{};
     std::vector<HeldDraw> held;
     bool holding{};

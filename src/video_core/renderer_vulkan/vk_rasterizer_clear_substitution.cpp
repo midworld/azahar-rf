@@ -11,6 +11,7 @@
 #include "common/hitch_tracker.h"
 #include "video_core/frame_state_dump.h"
 #include "video_core/renderer_vulkan/vk_clear_substitution.h"
+#include "video_core/renderer_vulkan/vk_depth_first.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -244,6 +245,9 @@ void RasterizerVulkan::DrawAsClear(const Framebuffer* framebuffer,
                                    const std::array<u8, 4>& colour) {
     // (Draws of the pass that are held back come before it)
     FlushHeldDraws();
+    if (depth_first->selective) {
+        depth_first->selective->streak = 0;
+    }
     // (As a draw would: a pass that begins here does not load the colour it overwrites. It
     // samples nothing.)
     renderpass_cache.NoteDrawReads({});
@@ -280,6 +284,9 @@ bool RasterizerVulkan::DrawAsDepthClear(const Framebuffer* framebuffer,
     }
     // (Draws of the pass that are held back come before it)
     FlushHeldDraws();
+    if (depth_first->selective) {
+        depth_first->selective->streak = 0;
+    }
     if (render_area_granularity.width == 0) {
         render_area_granularity =
             instance.GetDevice().getRenderAreaGranularity(framebuffer->RenderPass());

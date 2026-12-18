@@ -77,6 +77,10 @@ public:
         return *device;
     }
 
+    bool HasPreciseOcclusionQueries() const {
+        return precise_occlusion;
+    }
+
     /// Returns the VMA allocator handle
     VmaAllocator GetAllocator() const {
         return allocator;
@@ -408,6 +412,7 @@ protected:
     vk::PhysicalDevice physical_device;
     vk::UniqueDevice device;
     vk::PhysicalDeviceProperties properties;
+    bool precise_occlusion{};
     vk::PhysicalDeviceFeatures features;
     vk::DriverIdKHR driver_id;
     u32 own_driver_version{};

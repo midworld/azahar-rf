@@ -11,10 +11,124 @@
 #include "common/trace_markers.h"
 #include "video_core/frame_state_dump.h"
 #include "video_core/renderer_vulkan/vk_depth_first.h"
+#include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
 namespace Vulkan {
+
+static DepthCoverage::Key CoverageKey(const PipelineInfo& info, const DrawParams& params, u32 i) {
+    return {info.state.shader_ids[0], info.state.shader_ids[1], params.vertex_count, i};
+}
+
+void RasterizerVulkan::BeginCoveragePass(const RenderPass& pass) {
+    auto& s = *depth_first->selective;
+    s.EndPass();
+    if (s.unavailable || scheduler.IsHolding() || scheduler.HasHeld() ||
+        (Common::TraceMarkers::Experiments4() &
+         (Common::TraceMarkers::NoDepthFirst | Common::TraceMarkers::AlwaysDepthFirst)) ||
+        (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::DepthFirstByTurns)) {
+        return;
+    }
+    const auto size = pass.render_area.extent;
+    const DepthCoverage::Target target{
+        reinterpret_cast<uintptr_t>(static_cast<VkFramebuffer>(pass.framebuffer)), size.width,
+        size.height};
+    if (target.Area() < DepthCoverage::MIN_AREA) {
+        return;
+    }
+
+    const auto device = instance.GetDevice();
+    if (s.tick && scheduler.IsFree(s.tick)) {
+        // Never wait for a sample. A recycled target or a state load can discard it.
+        s.tick = 0;
+        auto* previous = s.coverage.Find(s.pending);
+        if (previous && s.sampled) {
+            std::array<u64, DepthCoverage::LIMIT> values{};
+            if (device.getQueryPoolResults(*s.pool, 0, s.sampled, sizeof(values), values.data(),
+                                           sizeof(u64), vk::QueryResultFlagBits::e64) ==
+                vk::Result::eSuccess) {
+                previous->Rank({s.keys.data(), s.sampled}, {values.data(), s.sampled});
+            }
+        }
+    }
+    s.target = target;
+    s.history = s.coverage.Find(target);
+    if (!s.history) {
+        return;
+    }
+    if (s.history->cooldown) {
+        --s.history->cooldown;
+        return;
+    }
+    if (s.tick) {
+        return;
+    }
+    if (!s.pool) {
+        try {
+            s.pool = device.createQueryPoolUnique({
+                .queryType = vk::QueryType::eOcclusion,
+                .queryCount = DepthCoverage::LIMIT,
+            });
+        } catch (const vk::SystemError&) {
+            LOG_WARNING(Render_Vulkan, "Cannot allocate coverage queries");
+            s.unavailable = true;
+            s.EndPass();
+            return;
+        }
+    }
+    s.history->cooldown = DepthCoverage::INTERVAL - 1;
+    s.probe = true;
+    s.sampled = 0;
+    s.pending = target;
+    // Every submission closes the pass. This tick covers both reset and all queries,
+    // even if PassEnds is called from SubmitExecution after it advanced the tick.
+    s.tick = scheduler.CurrentTick();
+    scheduler.Record([pool = *s.pool](vk::CommandBuffer cmd) {
+        cmd.resetQueryPool(pool, 0, DepthCoverage::LIMIT);
+    });
+}
+
+void RasterizerVulkan::RecordSelectiveRun(std::span<const HeldDraw> draws) {
+    auto& s = *depth_first->selective;
+    if (draws.size() < DepthCoverage::MIN_RUN) {
+        for (const auto& draw : draws) {
+            RecordHeld(draw, false);
+        }
+        return;
+    }
+    if (s.probe) {
+        ++s.probes;
+        for (const auto& draw : draws) {
+            const u32 id = s.sampled++;
+            s.keys[id] = CoverageKey(draw.info, draw.params, id);
+            scheduler.Record([pool = *s.pool, id](vk::CommandBuffer cmd) {
+                cmd.beginQuery(pool, id, vk::QueryControlFlagBits::ePrecise);
+            });
+            RecordHeld(draw, false);
+            scheduler.Record([pool = *s.pool, id](vk::CommandBuffer cmd) {
+                cmd.endQuery(pool, id);
+            });
+        }
+        return;
+    }
+    u32 cursor = static_cast<u32>(draws.size());
+    for (u32 i = 0; i < draws.size(); ++i) {
+        const u32 next = DepthCoverage::Next(cursor, i, [&](u32 j) {
+            const auto& cover = draws[j];
+            const auto different_from = [&](const HeldDraw& other) {
+                return cover.first_pipeline != other.pipeline &&
+                       cover.first_info.state.shader_ids[1] != other.info.state.shader_ids[1];
+            };
+            return cover.first_pipeline && different_from(draws[i - 1]) && different_from(draws[i]);
+        });
+        if (next != DepthCoverage::LIMIT) {
+            RecordHeld(draws[next], true);
+            ++s.primes;
+        }
+        RecordHeld(draws[i], false);
+    }
+}
 
 void RasterizerVulkan::HoldOrRecord(HeldDraw& draw) {
     DepthFirst& state = *depth_first;
@@ -26,6 +140,27 @@ void RasterizerVulkan::HoldOrRecord(HeldDraw& draw) {
     const bool asked_for = depth_first_by_default ||
                            (experiments & Common::TraceMarkers::AlwaysDepthFirst) != 0 ||
                            (variants & Common::TraceMarkers::DepthFirstByTurns) != 0;
+    if (auto& s = state.selective; s && !asked_for) {
+        if (s->target.framebuffer && s->eligible && draw.accelerated && !draw.reads_target &&
+            !(experiments & Common::TraceMarkers::NoDepthFirst)) {
+            const u32 position = s->streak++;
+            if (s->streak == DepthCoverage::MIN_RUN) {
+                s->coverage.Observe(s->target);
+            }
+            const bool measure = s->probe && !s->sampled;
+            const bool prime = !s->probe && s->history && s->history->count;
+            if (position < DepthCoverage::LIMIT && (measure || prime)) {
+                state.priming = state.holding = true;
+                if (prime && s->history->Selected(CoverageKey(draw.info, draw.params, position))) {
+                    MakeDepthFirst(draw);
+                }
+                state.held.push_back(draw);
+                return;
+            }
+        } else {
+            s->streak = 0;
+        }
+    }
     if (state.ends_run || !asked_for || (experiments & Common::TraceMarkers::NoDepthFirst) != 0) {
         // (What was held is before it in the game's order)
         FlushHeldDraws();
@@ -87,6 +222,9 @@ void RasterizerVulkan::HoldOrRecord(HeldDraw& draw) {
 void RasterizerVulkan::PassEnds() {
     FlushHeldDraws();
     DepthFirst& state = *depth_first;
+    if (state.selective) {
+        state.selective->EndPass();
+    }
     if (state.order.empty()) {
         return;
     }
@@ -122,7 +260,7 @@ bool RasterizerVulkan::MakeDepthFirst(HeldDraw& draw) {
     // time costs: Monster Hunter's scene pass 5.83 ms at "equal" against 5.99 (Adreno 650, 7x).
     PipelineInfo then = draw.info;
     GraphicsPipeline* then_pipeline = draw.pipeline;
-    if ((variants & Common::TraceMarkers::DepthFirstKeepsTest) == 0) {
+    if (!depth_first->priming && (variants & Common::TraceMarkers::DepthFirstKeepsTest) == 0) {
         then.state.depth_stencil.depth_compare_op.Assign(Pica::FramebufferRegs::CompareFunc::Equal);
         then.state.depth_stencil.depth_write_enable.Assign(0);
         then_pipeline = pipeline_cache.FindPipeline(then, false, false);
@@ -189,6 +327,13 @@ void RasterizerVulkan::FlushHeldDraws() {
     std::vector<HeldDraw> draws;
     draws.swap(state.held);
     const u32 variants = Common::TraceMarkers::Experiments5();
+    if (state.priming) {
+        state.priming = false;
+        RecordSelectiveRun(draws);
+        draws.clear();
+        state.held.swap(draws);
+        return;
+    }
     u32 firsts = 0;
     // For depth alone the order is free, the nearest depth is left whichever way: the last draw
     // first. A game that draws what is near last (Monster Hunter 4: its solid draws shade a

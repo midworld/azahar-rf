@@ -422,6 +422,9 @@ void RenderManager::BeginPass(const RenderPass& new_pass) {
         // to one that is to be held itself
         ReleaseSuspended("a pass begins that is to be held itself");
     }
+    if (before_pass_begins) {
+        before_pass_begins(new_pass);
+    }
     // The commands of a pass of draws are held back: how it begins is recorded as it ends
     // (EndPass), when more is known of what follows it, for a pass whose depth may be left
     // unstored; and it can be put aside for passes on other targets (SuspendedPass). Not

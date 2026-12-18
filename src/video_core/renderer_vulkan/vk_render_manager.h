@@ -80,6 +80,11 @@ public:
         return pass_meter.Take();
     }
 
+    /// Outside the render pass, before any of its commands can be held back.
+    void SetBeforePassBegins(std::function<void(const RenderPass&)> hook) {
+        before_pass_begins = std::move(hook);
+    }
+
     /// Has `hook` called before a render pass is ended, while commands can still be recorded
     /// into it: for whoever holds draws of the pass back (RasterizerVulkan::HeldDraw). The hook
     /// must not begin or end a pass.
@@ -219,6 +224,7 @@ private:
     GpuPassMeter pass_meter;
     GpuPassMeter::Target pass_target, next_target;
     u32 pass_draws{};
+    std::function<void(const RenderPass&)> before_pass_begins;
     std::function<void()> before_pass_ends;
 
     /// Depth-store elision predictor (vk_render_pass_policy.h).

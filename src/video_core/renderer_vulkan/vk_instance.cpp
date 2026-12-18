@@ -16,6 +16,7 @@
 #include "core/frontend/emu_window.h"
 #include "video_core/custom_textures/custom_format.h"
 #include "video_core/gpu.h"
+#include "video_core/renderer_vulkan/vk_depth_coverage.h"
 #include "video_core/renderer_vulkan/vk_image_memory.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
@@ -649,6 +650,11 @@ bool Instance::CreateDevice() {
         .pQueuePriorities = queue_priorities.data(),
     };
 
+#ifdef RF_SELECTIVE_DEPTH
+    precise_occlusion = features.occlusionQueryPrecise && has_graphics_pipeline_library &&
+                        DepthCoverage::SupportsDevice(properties.deviceID, properties.driverVersion,
+                                                      OwnDriverVersion());
+#endif
     vk::StructureChain device_chain = {
         vk::DeviceCreateInfo{
             .queueCreateInfoCount = 1u,
@@ -668,6 +674,7 @@ bool Instance::CreateDevice() {
                 .shaderClipDistance = features.shaderClipDistance,
                 // ETC1 textures kept in their blocks (Instance::GetEtcBlockTraits)
                 .textureCompressionETC2 = features.textureCompressionETC2,
+                .occlusionQueryPrecise = precise_occlusion,
 #ifdef CITRA_ENABLE_TRACE_MARKERS
                 // Measuring: how often the pixels of a render pass are shaded (GpuPassMeter)
                 .pipelineStatisticsQuery = features.pipelineStatisticsQuery,

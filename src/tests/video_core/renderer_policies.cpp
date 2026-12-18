@@ -18,6 +18,7 @@
 #include "video_core/rasterizer_cache/surface_params.h"
 #include "video_core/rasterizer_cache/utils.h"
 #include "video_core/renderer_vulkan/vk_clear_substitution.h"
+#include "video_core/renderer_vulkan/vk_depth_coverage.h"
 #include "video_core/renderer_vulkan/vk_depth_first_policy.h"
 #include "video_core/renderer_vulkan/vk_in_place_policy.h"
 #include "video_core/renderer_vulkan/vk_render_pass_policy.h"
@@ -29,6 +30,95 @@
 #include "video_core/utils.h"
 
 namespace {
+
+TEST_CASE("Automatic depth probes respect the driver policy", "[depth_coverage]") {
+    using Coverage = Vulkan::DepthCoverage;
+    constexpr u32 mesa = 0x06803002;
+    CHECK(Coverage::SupportsDevice(0x06010000, mesa, 0));
+    CHECK(Coverage::SupportsDevice(0x06010001, mesa + 1, 20));
+    CHECK_FALSE(Coverage::SupportsDevice(0x06010000, mesa - 1, 0));
+    CHECK_FALSE(Coverage::SupportsDevice(0x06010000, mesa, 21));
+    CHECK_FALSE(Coverage::SupportsDevice(0x06010100, mesa, 0));
+    CHECK_FALSE(Coverage::SupportsDevice(0x06050001, mesa, 0));
+    CHECK_FALSE(Coverage::SupportsDevice(0x07040000, mesa, 0));
+}
+
+TEST_CASE("Depth coverage keeps bounded, target-local hints", "[video_core][depth_coverage]") {
+    using Coverage = Vulkan::DepthCoverage;
+    Coverage coverage;
+    const Coverage::Target a{1, 256, 512};
+    const Coverage::Target b{2, 256, 512};
+    const Coverage::Target c{1, 512, 256};
+    CHECK_FALSE(coverage.Find(a));
+    coverage.Observe(a);
+    auto* history = coverage.Find(a);
+    REQUIRE(history);
+    CHECK_FALSE(coverage.Find(b));
+    CHECK_FALSE(coverage.Find(c));
+
+    std::array<Coverage::Key, 16> keys{};
+    std::array<u64, 16> samples{};
+    for (u32 i = 0; i < keys.size(); ++i) {
+        keys[i] = {1, 2, 64, i};
+        samples[i] = 4000 + i;
+    }
+    samples[0] = samples[1] = 60000; // Neither has two earlier neighbours.
+    keys[15].vertices = 5000;
+    samples[14] = a.Area() / 48 - 1;
+    history->Rank(keys, samples);
+    CHECK(history->count == Coverage::PICKS);
+    for (u32 i = 0; i < keys.size(); ++i) {
+        CHECK(history->Selected(keys[i]) == (i >= 6 && i <= 13));
+    }
+    CHECK_FALSE(history->Selected({2, 2, 64, 7}));
+    CHECK_FALSE(history->Selected({1, 3, 64, 7}));
+    CHECK_FALSE(history->Selected({1, 2, 65, 7}));
+    coverage.Observe(b);
+    CHECK_FALSE(coverage.Find(b)->Selected(keys[7]));
+    history->Rank({}, {});
+    CHECK_FALSE(history->Selected(keys[7]));
+    for (u64 i = 3; i < 12; ++i) {
+        coverage.Observe({i, 256, 512});
+    }
+    CHECK_FALSE(coverage.Find(a));
+}
+
+TEST_CASE("Selective LEQUAL preserves winner and depth at ties and gaps",
+          "[video_core][depth_coverage]") {
+    using Coverage = Vulkan::DepthCoverage;
+    // Four possibilities per primitive: uncovered, or one of three sample depths.
+    constexpr u32 n = 6;
+    for (u32 mask = 0; mask < (1u << n); ++mask) {
+        std::array<u32, n> before{};
+        u32 cursor = n;
+        for (u32 i = 0; i < n; ++i) {
+            before[i] = Coverage::Next(cursor, i, [=](u32 j) { return (mask >> j) & 1u; });
+            if (before[i] != Coverage::LIMIT) {
+                REQUIRE(i > 0);
+                REQUIRE(before[i] > i);
+            }
+        }
+        for (u32 bits = 0; bits < (1u << (2 * n)); ++bits) {
+            const auto render = [&](bool prime, u32 depth) {
+                u32 winner = n;
+                for (u32 i = 0; i < n; ++i) {
+                    if (prime && before[i] != Coverage::LIMIT) {
+                        depth = std::min(depth, (bits >> (before[i] * 2)) & 3u);
+                    }
+                    const u32 z = (bits >> (i * 2)) & 3u;
+                    if (z <= depth) {
+                        depth = z;
+                        winner = i;
+                    }
+                }
+                return depth * (n + 1) + winner;
+            };
+            for (u32 z = 0; z < 3; ++z) {
+                REQUIRE(render(false, z) == render(true, z));
+            }
+        }
+    }
+}
 
 TEST_CASE("Distance attenuation skips only an exactly zero suffix", "[video_core][distance_lut]") {
     using Pica::Shader::Generator::DistanceZeroFrom;

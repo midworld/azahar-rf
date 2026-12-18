@@ -272,6 +272,8 @@ private:
     void KeepPassOpen();
     /// Before a render pass ends: what was held of it is recorded
     void PassEnds();
+    void BeginCoveragePass(const RenderPass& pass);
+    void RecordSelectiveRun(std::span<const HeldDraw> draws);
     /// The draw just put together: held back if a run is under way or begins with it, recorded
     /// otherwise (after what was held, if it ends a run)
     void HoldOrRecord(HeldDraw& draw);
