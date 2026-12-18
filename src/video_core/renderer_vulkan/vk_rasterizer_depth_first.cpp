@@ -33,7 +33,11 @@ void RasterizerVulkan::BeginCoveragePass(const RenderPass& pass) {
     const auto size = pass.render_area.extent;
     const DepthCoverage::Target target{
         reinterpret_cast<uintptr_t>(static_cast<VkFramebuffer>(pass.framebuffer)), size.width,
-        size.height};
+        size.height,
+#ifdef ENABLE_VK_SCENE_TRIAL
+        scene_tick != 0,
+#endif
+    };
     if (target.Area() < DepthCoverage::MIN_AREA) {
         return;
     }
@@ -113,6 +117,11 @@ void RasterizerVulkan::RecordSelectiveRun(std::span<const HeldDraw> draws) {
         return;
     }
     u32 cursor = static_cast<u32>(draws.size());
+    std::array<DepthCoverage::Key, DepthCoverage::LIMIT> keys;
+    for (u32 i = 0; i < cursor; ++i) {
+        keys[i] = CoverageKey(draws[i].info, draws[i].params, i);
+    }
+    const auto selected = s.history->SelectRun({keys.data(), cursor});
     for (u32 i = 0; i < draws.size(); ++i) {
         const u32 next = DepthCoverage::Next(cursor, i, [&](u32 j) {
             const auto& cover = draws[j];
@@ -120,7 +129,8 @@ void RasterizerVulkan::RecordSelectiveRun(std::span<const HeldDraw> draws) {
                 return cover.first_pipeline != other.pipeline &&
                        cover.first_info.state.shader_ids[1] != other.info.state.shader_ids[1];
             };
-            return cover.first_pipeline && different_from(draws[i - 1]) && different_from(draws[i]);
+            return selected[j] && cover.first_pipeline && different_from(draws[i - 1]) &&
+                   different_from(draws[i]);
         });
         if (next != DepthCoverage::LIMIT) {
             RecordHeld(draws[next], true);
@@ -151,7 +161,8 @@ void RasterizerVulkan::HoldOrRecord(HeldDraw& draw) {
             const bool prime = !s->probe && s->history && s->history->count;
             if (position < DepthCoverage::LIMIT && (measure || prime)) {
                 state.priming = state.holding = true;
-                if (prime && s->history->Selected(CoverageKey(draw.info, draw.params, position))) {
+                if (prime && position >= 2 &&
+                    s->history->MaySelect(CoverageKey(draw.info, draw.params, position))) {
                     MakeDepthFirst(draw);
                 }
                 state.held.push_back(draw);

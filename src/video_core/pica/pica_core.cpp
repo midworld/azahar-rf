@@ -36,6 +36,9 @@
 #include "video_core/pica/pica_core_internal.h"
 #include "video_core/pica/pica_debug.h"
 #include "video_core/pica/used_of_light.h"
+#ifdef ENABLE_PICA_GS_CLIP
+#include "video_core/pica/triangle_clip.h"
+#endif
 #include "video_core/pica/vertex_loader.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/shader/debug_data.h"
@@ -1832,6 +1835,26 @@ void PicaCore::LoadVertices(bool is_indexed) {
     geometry_pipeline.Reconfigure();
     geometry_pipeline.Setup(shader_engine.get());
     ASSERT(!geometry_pipeline.NeedIndexInput() || is_indexed);
+
+#ifdef ENABLE_PICA_GS_CLIP
+    const auto& raster = regs.internal.rasterizer;
+    auto& emitter = gs_unit.emitter;
+    TriangleClip clip;
+    const bool clip_batch = pipeline.use_gs == PipelineRegs::UseGS::Yes && !debug_context &&
+                            !DrawsWide() && rasterizer->UsesUnmodifiedClipXY() &&
+                            TriangleClip::CanUse(raster, emitter.output_mask, primitive_assembler);
+    if (clip_batch) {
+        emitter.handlers->clip = &clip;
+        emitter.handlers->attributes = raster.vs_output_total;
+    }
+    SCOPE_EXIT({
+        if (clip_batch) {
+            emitter.handlers->clip = nullptr;
+            emitter.handlers->attributes = 0;
+            clip.Finish(raster, primitive_assembler);
+        }
+    });
+#endif
 
     for (u32 index = 0; index < pipeline.num_vertices; ++index) {
         // Indexed rendering doesn't use the start offset

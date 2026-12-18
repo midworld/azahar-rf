@@ -4,6 +4,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include "common/alignment.h"
 #include "common/checked.h"
 #include "common/data_cache.h"
@@ -2236,15 +2237,39 @@ void RasterizerVulkan::FlushAll() {
     res_cache.FlushAll();
 }
 
-// At most one substantial batch per composition. Avoid chopping small lists
-// into many render passes. Never skip or reorder a guest command.
+#ifdef ENABLE_PICA_GS_CLIP
+bool RasterizerVulkan::UsesUnmodifiedClipXY() const {
+#ifdef ENABLE_FREECAM
+    static const Pica::Shader::Generator::VSUniformData identity{};
+    return std::memcmp(&identity.freecam_matrix, &vs_data.freecam_matrix,
+                       sizeof(vs_data.freecam_matrix)) == 0;
+#else
+    return true;
+#endif
+}
+#endif
+
+// Flush only substantial batches. Never skip or reorder a guest command.
 void RasterizerVulkan::SubmitSceneBatch() {
+#ifdef ENABLE_VK_SCENE_TRIAL
+    // A second long list may finish well before composition. Keep the producer
+    // fence on the first batch and the final frame gate intact.
+    if (scene_tick && second_batch_at && scene_draws >= second_batch_at &&
+        scheduler.HasUnsentWork() && !Settings::values.dynamic_resolution.GetValue()) {
+        second_batch_at = 0;
+        scheduler.Flush();
+        return;
+    }
+#endif
     if (scene_tick || scene_draws < 64 || !scheduler.HasUnsentWork() ||
         Settings::values.dynamic_resolution.GetValue()) {
         return;
     }
     scheduler.Flush();
     scene_tick = scheduler.CurrentTick() - 1;
+#ifdef ENABLE_VK_SCENE_TRIAL
+    second_batch_at = scene_draws + 128;
+#endif
 }
 
 void RasterizerVulkan::SubmitPendingWork() {
@@ -2355,6 +2380,9 @@ void RasterizerVulkan::ResetHeuristics() {
     CHECKED_GPU_SIDE("RasterizerVulkan::ResetHeuristics");
     scene_draws = 0;
     scene_tick = 0;
+#ifdef ENABLE_VK_SCENE_TRIAL
+    second_batch_at = 0;
+#endif
     if (depth_first) {
         if (depth_first->selective) {
             depth_first->selective->Reset();

@@ -31,6 +31,9 @@ struct DepthCoverage {
         u64 framebuffer;
         u32 width;
         u32 height;
+        // A later scene batch can reuse the same target for a different view.
+        // This is a predictor only. It cannot relax current depth eligibility.
+        bool after_first_batch{};
         bool operator==(const Target&) const = default;
 
         u64 Area() const {
@@ -55,6 +58,51 @@ struct DepthCoverage {
         u32 count{};
         std::array<Pick, PICKS> best{};
 
+        // Repeated draws can slide as a group when an earlier object leaves the scene.
+        // The ordinal from the end is only a cost hint. Never use it to omit colour.
+        std::array<u32, PICKS> from_end{};
+
+        static bool SameShape(const Key& a, const Key& b) {
+            return a.vertex_shader == b.vertex_shader && a.fragment_shader == b.fragment_shader &&
+                   a.vertices == b.vertices;
+        }
+
+        bool MaySelect(const Key& key) const {
+            for (u32 j = 0; j < count; ++j) {
+                if (SameShape(best[j].key, key)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Decide after the entire run is known. Single occurrences keep exact matching.
+        std::array<bool, LIMIT> SelectRun(std::span<const Key> keys) const {
+            std::array<bool, LIMIT> selected{};
+            constexpr u32 tail = 4;
+            const u32 end = static_cast<u32>(std::min<std::size_t>(LIMIT, keys.size()));
+            for (u32 j = 0; j < count; ++j) {
+                const bool adjacent = from_end[j] < tail && best[j].samples >= target.Area() / 24;
+                u32 rank = 0;
+                u32 last = LIMIT;
+                for (u32 k = end; k > 0;) {
+                    --k;
+                    if (!SameShape(keys[k], best[j].key)) {
+                        continue;
+                    }
+                    if (k >= 2 && (rank == from_end[j] || (adjacent && rank < tail))) {
+                        selected[k] = true;
+                    }
+                    last = k;
+                    ++rank;
+                }
+                if (rank == 1 && last >= 2) {
+                    selected[last] = Selected(keys[last]);
+                }
+            }
+            return selected;
+        }
+
         bool Selected(const Key& key) const {
             for (u32 i = 0; i < count; ++i) {
                 if (best[i].key == key) {
@@ -78,8 +126,15 @@ struct DepthCoverage {
                     count = std::min(PICKS, count + 1);
                     for (u32 j = count - 1; j > pos; --j) {
                         best[j] = best[j - 1];
+                        from_end[j] = from_end[j - 1];
                     }
                     best[pos] = {keys[i], samples[i]};
+                    from_end[pos] = 0;
+                    for (auto j = i + 1; j < keys.size(); ++j) {
+                        if (SameShape(keys[i], keys[j])) {
+                            ++from_end[pos];
+                        }
+                    }
                 }
             }
         }

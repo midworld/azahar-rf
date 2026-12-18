@@ -44,6 +44,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pica/pica_debug.h
     pica/output_vertex.cpp
     pica/output_vertex.h
+    pica/triangle_clip.h
     pica/primitive_assembly.cpp
     pica/primitive_assembly.h
     pica/program_analysis.cpp

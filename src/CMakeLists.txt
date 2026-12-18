@@ -3,6 +3,10 @@ include_directories(.)
 
 include(GenerateSettingKeys)
 
+if (BUILD_GS_CLIP)
+    add_compile_definitions(ENABLE_PICA_GS_CLIP)
+endif()
+
 # CMake seems to only define _DEBUG on Windows
 set_property(DIRECTORY APPEND PROPERTY
     COMPILE_DEFINITIONS $<$<CONFIG:Debug>:_DEBUG> $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)

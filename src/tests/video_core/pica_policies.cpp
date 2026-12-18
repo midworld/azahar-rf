@@ -8,9 +8,86 @@
 #include "video_core/pica/list_repeat_policy.h"
 #include "video_core/pica/program_analysis.h"
 #include "video_core/pica/wide_screen_policy.h"
+#ifdef ENABLE_PICA_GS_CLIP
+#include <limits>
+#include "video_core/pica/shader_unit.h"
+#include "video_core/pica/triangle_clip.h"
+#endif
 
 namespace Pica {
 namespace {
+
+#ifdef ENABLE_PICA_GS_CLIP
+TEST_CASE("GS clipping requires independent triangles and an unaliased position", "[scene_clip]") {
+    using Topology = PipelineRegs::TriangleTopology;
+    PrimitiveAssembler assembler{Topology::Shader};
+    RasterizerRegs regs{};
+    regs.vs_output_total.Assign(2);
+    regs.vs_output_attributes[0].raw = 0x03020100;
+    regs.vs_output_attributes[1].raw = 0x0b0a0908;
+    CHECK(TriangleClip::CanUse(regs, 3, assembler));
+    CHECK_FALSE(TriangleClip::CanUse(regs, 1, assembler));
+    regs.vs_output_attributes[1].raw = 0x030a0908;
+    CHECK_FALSE(TriangleClip::CanUse(regs, 3, assembler));
+    regs.vs_output_total.Assign(1);
+    assembler.SetWinding();
+    CHECK_FALSE(TriangleClip::CanUse(regs, 1, assembler));
+    assembler.Reconfigure(Topology::List);
+    CHECK_FALSE(TriangleClip::CanUse(regs, 1, assembler));
+    assembler.Reconfigure(Topology::Shader);
+    assembler.SubmitVertex(OutputVertex{}, {});
+    CHECK_FALSE(TriangleClip::CanUse(regs, 1, assembler));
+}
+
+TEST_CASE("GS clipping preserves winding, the first triangle and partial writes", "[scene_clip]") {
+    TriangleClip clip;
+    u32 vertices = 0;
+    u32 flipped = 0;
+    Handlers handlers{[&](const AttributeBuffer&) { ++vertices; }, [&] { ++flipped; }, &clip, 1};
+    GeometryEmitter emitter{};
+    emitter.output_mask = 1;
+    emitter.handlers = &handlers;
+    AttributeBuffer output{};
+    const auto triangle = [&](float x0, float x1, float x2) {
+        const std::array<float, 3> xs{x0, x1, x2};
+        for (u8 i = 0; i < 3; ++i) {
+            output[0] = {f24::FromFloat32(xs[i]), {}, {}, f24::One()};
+            emitter.emit_state.vertex_id = i;
+            emitter.emit_state.winding = true;
+            emitter.emit_state.prim_emit = i == 2;
+            emitter.Emit(output);
+        }
+        CHECK(emitter.buffer[2][0].x.ToFloat32() == x2);
+        CHECK(vertices == flipped * 3);
+    };
+    triangle(2, 2, 2);
+    CHECK(vertices == 3);
+    triangle(2, 3, 4);
+    CHECK(vertices == 3);
+    triangle(-2, -3, -4);
+    CHECK(vertices == 3);
+    triangle(2, 2, -2);
+    CHECK(vertices == 6);
+    triangle(2, 2, 1);
+    CHECK(vertices == 9);
+    triangle(std::numeric_limits<float>::infinity(), 2, 2);
+    CHECK(vertices == 12);
+    triangle(2, 2, 3);
+    emitter.emit_state.prim_emit = false;
+    emitter.emit_state.vertex_id = 0;
+    output[0].x = f24::One();
+    emitter.Emit(output);
+    CHECK(emitter.buffer[0][0].x == f24::One());
+    CHECK(vertices == 12);
+    PrimitiveAssembler assembler{PipelineRegs::TriangleTopology::Shader};
+    RasterizerRegs regs{};
+    regs.vs_output_total.Assign(1);
+    regs.vs_output_attributes[0].raw = 0x03020100;
+    clip.Finish(regs, assembler);
+    CHECK(assembler.IsEmpty());
+    CHECK_FALSE(assembler.HasWinding());
+}
+#endif
 
 u32 ToF24Raw(f32 v) {
     const u32 bits = std::bit_cast<u32>(v);

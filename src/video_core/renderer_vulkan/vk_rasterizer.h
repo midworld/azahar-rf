@@ -54,6 +54,9 @@ public:
     ~RasterizerVulkan() override;
 
     void TickFrame();
+#ifdef ENABLE_PICA_GS_CLIP
+    bool UsesUnmodifiedClipXY() const override;
+#endif
     void LoadDefaultDiskResources(const std::atomic_bool& stop_loading,
                                   const VideoCore::DiskResourceLoadCallback& callback) override;
 
@@ -73,6 +76,9 @@ public:
     void SubmitSceneBatch() override;
     u64 TakeSceneTick() {
         scene_draws = 0;
+#ifdef ENABLE_VK_SCENE_TRIAL
+        second_batch_at = 0;
+#endif
         return std::exchange(scene_tick, 0);
     }
     bool AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) override;
@@ -315,6 +321,9 @@ private:
     Scheduler& scheduler;
     u64 scene_tick{};
     u32 scene_draws{};
+#ifdef ENABLE_VK_SCENE_TRIAL
+    u32 second_batch_at{};
+#endif
     RenderManager& renderpass_cache;
     DescriptorUpdateQueue& update_queue;
     /// The fragment shader for draws whose own is not compiled yet, where that is asked for;

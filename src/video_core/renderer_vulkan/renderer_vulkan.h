@@ -91,8 +91,7 @@ static_assert(sizeof(PresentUniformData) == 124,
               "PresentUniformData does not structure in shader!");
 
 class RendererVulkan : public VideoCore::RendererBase {
-    static constexpr std::size_t PRESENT_PIPELINES = 10;
-    /// Of those, the ones that enlarge a screen with Snapdragon Game Super Resolution
+    /// The pipelines that enlarge a screen with Snapdragon Game Super Resolution
     static constexpr u32 SGSR_PIPELINE = 3;
     static constexpr u32 SGSR_EDGE_PIPELINE = 4;
     /// and the lighter ones
@@ -101,11 +100,15 @@ class RendererVulkan : public VideoCore::RendererBase {
     /// The one for a screen shown smaller than its image: every pixel of the display the average
     /// of the image's pixels it covers (Settings::screen_supersampling)
     static constexpr u32 AREA_PIPELINE = 7;
-    /// The post-processing shader of the user's choice, and the one for anaglyph 3D (from the
-    /// "shaders" folder of the user directory, see VideoCore::GetPostProcessingShaderList). Without
-    /// one, or where it does not compile, their pipelines are null.
+    /// Custom post-processing pipelines come after the built-in shaders.
+#ifdef ENABLE_VK_SCENE_TRIAL
+    static constexpr u32 WHOLE_PIPELINE = 8;
+    static constexpr u32 CUSTOM_PIPELINE = WHOLE_PIPELINE + 3;
+#else
     static constexpr u32 CUSTOM_PIPELINE = 8;
-    static constexpr u32 CUSTOM_ANAGLYPH_PIPELINE = 9;
+#endif
+    static constexpr u32 CUSTOM_ANAGLYPH_PIPELINE = CUSTOM_PIPELINE + 1;
+    static constexpr std::size_t PRESENT_PIPELINES = CUSTOM_ANAGLYPH_PIPELINE + 1;
 
 public:
     explicit RendererVulkan(Core::System& system, Pica::PicaCore& pica, Frontend::EmuWindow& window,

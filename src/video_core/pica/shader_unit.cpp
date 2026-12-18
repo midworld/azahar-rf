@@ -6,6 +6,9 @@
 #include "common/bit_set.h"
 #include "video_core/pica/regs_shader.h"
 #include "video_core/pica/shader_unit.h"
+#ifdef ENABLE_PICA_GS_CLIP
+#include "video_core/pica/triangle_clip.h"
+#endif
 
 namespace Pica {
 
@@ -37,6 +40,11 @@ void GeometryEmitter::Emit(std::span<Common::Vec4<f24>, 16> output_regs) {
     }
 
     if (emit_state.prim_emit) {
+#ifdef ENABLE_PICA_GS_CLIP
+        if (handlers->clip && handlers->clip->Reject(buffer, handlers->attributes)) {
+            return;
+        }
+#endif
         if (emit_state.winding) {
             handlers->winding_setter();
         }

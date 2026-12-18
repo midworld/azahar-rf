@@ -63,6 +63,9 @@ struct DrawHints {
 class RasterizerInterface {
 public:
     virtual ~RasterizerInterface() = default;
+#ifdef ENABLE_PICA_GS_CLIP
+    virtual bool UsesUnmodifiedClipXY() const { return false; }
+#endif
 
     /// Queues the primitive formed by the given vertices for rendering
     virtual void AddTriangle(const Pica::OutputVertex& v0, const Pica::OutputVertex& v1,

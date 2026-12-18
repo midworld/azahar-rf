@@ -795,6 +795,22 @@ void RendererVulkan::CompileShaders() {
     present_shaders[AREA_PIPELINE] = Compile(HostShaders::VULKAN_PRESENT_AREA_FRAG,
                                              vk::ShaderStageFlagBits::eFragment, device, preamble);
 
+#ifdef ENABLE_VK_SCENE_TRIAL
+    // With a complete image ClampToEdge already implements the screen boundary.
+    // Use a constant descriptor and unmodified UV for the texture prefetch path.
+    static constexpr std::string_view whole_fs = R"(#version 450 core
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 color;
+layout(set = 0, binding = 0) uniform sampler2D screens[3];
+void main() { color = texture(screens[DISPLAY_INDEX], uv); }
+)";
+    for (u32 id = 0; id < 3; ++id) {
+        present_shaders[WHOLE_PIPELINE + id] = Compile(
+            whole_fs, vk::ShaderStageFlagBits::eFragment, device,
+            fmt::format("#define DISPLAY_INDEX {}", id));
+    }
+#endif
+
     cursor_vertex_shader =
         Compile(HostShaders::VULKAN_CURSOR_VERT, vk::ShaderStageFlagBits::eVertex, device);
     cursor_fragment_shader =
@@ -1432,6 +1448,13 @@ void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, 
     std::memcpy(data, vertices.data(), size);
     vertex_buffer.Commit(size);
 
+#ifdef ENABLE_VK_SCENE_TRIAL
+    const auto& area = draw_info.screen_area;
+    if (pipeline == 0 && screen_id < 3 && area.x == 0.f && area.y == 0.f &&
+        area.z == 1.f && area.w == 1.f) {
+        pipeline = WHOLE_PIPELINE + screen_id;
+    }
+#endif
     draw_info.output_rows = h * output_scale;
     draw_info.output_columns = w * output_scale;
     draw_info.screen_id_l = screen_id;

@@ -87,9 +87,14 @@ private:
     }
 };
 
+class TriangleClip;
 struct Handlers {
     VertexHandler vertex_handler;
     WindingSetter winding_setter;
+#ifdef ENABLE_PICA_GS_CLIP
+    TriangleClip* clip{};
+    u32 attributes{};
+#endif
 };
 
 /// This structure contains state information for primitive emitting in geometry shader.

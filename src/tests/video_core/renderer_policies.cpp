@@ -73,6 +73,11 @@ TEST_CASE("Depth coverage keeps bounded, target-local hints", "[video_core][dept
     CHECK_FALSE(history->Selected({2, 2, 64, 7}));
     CHECK_FALSE(history->Selected({1, 3, 64, 7}));
     CHECK_FALSE(history->Selected({1, 2, 65, 7}));
+    const Coverage::Target later{1, 256, 512, true};
+    CHECK_FALSE(coverage.Find(later));
+    coverage.Observe(later);
+    CHECK_FALSE(coverage.Find(later)->Selected(keys[7]));
+    CHECK(coverage.Find(a)->Selected(keys[7]));
     coverage.Observe(b);
     CHECK_FALSE(coverage.Find(b)->Selected(keys[7]));
     history->Rank({}, {});

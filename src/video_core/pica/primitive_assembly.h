@@ -57,6 +57,19 @@ struct PrimitiveAssembler {
         this->topology = topology;
     }
 
+#ifdef ENABLE_PICA_GS_CLIP
+    bool HasWinding() const {
+        return winding;
+    }
+
+    // A completed Shader triangle leaves the first two inputs in the serialized slots.
+    // Winding changes only the order passed to the callback, never the slots themselves.
+    void RestoreShaderVertices(const OutputVertex& first, const OutputVertex& second) {
+        buffer[0] = first;
+        buffer[1] = second;
+    }
+#endif
+
     /**
      * Returns whether the PrimitiveAssembler has an empty internal buffer.
      */
