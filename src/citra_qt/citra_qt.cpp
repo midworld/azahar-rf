@@ -58,6 +58,7 @@
 #ifdef RF_WAYLAND_OUTPUT
 #include "citra_qt/wayland_output.h"
 #include "core/frontend/desktop_presentation.h"
+#include "citra_qt/wayland_hud.h"
 #endif
 #include "citra_qt/bundled_mods.h"
 #ifdef ENABLE_DRM_LEASE
@@ -4211,6 +4212,13 @@ void GMainWindow::UpdateStatusBar() {
     auto results = system.GetAndResetPerfStats();
 #if defined(__linux__) && !defined(__ANDROID__)
     performance->Update(results);
+#endif
+#ifdef RF_WAYLAND_OUTPUT
+    if (render_window && render_window->isVisible() &&
+        render_window->GetWindowInfo().type == Frontend::WindowSystemType::Wayland) {
+        Frontend::UpdateHudBitmap(emu_thread->IsRunning() ? results.game_fps : -1.0,
+                                      results.emulation_speed);
+    }
 #endif
 #ifdef ENABLE_XCB_SECONDARY_SYNC
     if (render_window) {

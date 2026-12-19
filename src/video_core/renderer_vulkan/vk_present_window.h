@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -19,6 +20,7 @@ VK_DEFINE_HANDLE(VmaAllocation)
 
 namespace Frontend {
 class EmuWindow;
+class WaylandHud;
 }
 
 namespace Vulkan {
@@ -248,6 +250,9 @@ private:
     std::mutex recreate_surface_mutex;
     std::mutex queue_mutex;
     std::mutex free_mutex;
+#ifdef RF_WAYLAND_OUTPUT
+    std::unique_ptr<Frontend::WaylandHud> hud;
+#endif
     std::jthread present_thread;
     bool vsync_enabled{};
     bool blit_supported;

@@ -181,6 +181,13 @@ void StreamBuffer::Commit(u32 size) {
     watch.tick = scheduler.CurrentTick();
 }
 
+void StreamBuffer::RetainLastCommit() {
+    ASSERT(current_watch_cursor != 0);
+    auto& last = current_watches[current_watch_cursor - 1];
+    ASSERT(last.upper_bound == offset);
+    last.tick = scheduler.CurrentTick();
+}
+
 void StreamBuffer::Invalidate(u32 at, u32 size) {
     if (is_coherent || type != BufferType::Download || size == 0) {
         return;

@@ -40,9 +40,16 @@ public:
     /// Ensures that "size" bytes of memory are available to the GPU, potentially recording a copy.
     void Commit(u32 size);
 
+    /// Extend the lifetime of the most recent commit, before any further Map.
+    void RetainLastCommit();
+
     /// A download buffer's: makes what the GPU wrote at [offset, offset + size) visible to the
     /// processor. Called once the GPU is done writing it; nothing to do in coherent memory.
     void Invalidate(u32 offset, u32 size);
+
+    u64 Size() const noexcept {
+        return stream_buffer_size;
+    }
 
     bool IsCoherent() const noexcept {
         return is_coherent;

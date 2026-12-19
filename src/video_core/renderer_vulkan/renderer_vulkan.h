@@ -144,7 +144,14 @@ private:
     void BuildPipelines();
     /// A pipeline that draws a screen with that fragment shader. Null where the driver cannot
     /// make it.
-    vk::Pipeline BuildPresentPipeline(vk::ShaderModule fragment_shader, bool blends) const;
+    vk::Pipeline BuildPresentPipeline(vk::ShaderModule fragment_shader, bool blends,
+                                      vk::PipelineLayout hud_layout = {}) const;
+#ifdef RF_WAYLAND_OUTPUT
+    void BuildHud();
+    void DrawHud();
+    struct HudResources;
+
+#endif
     void ConfigureFramebufferTexture(TextureInfo& texture,
                                      const Pica::FramebufferConfig& framebuffer);
     void ConfigureRenderPipeline();
@@ -177,7 +184,8 @@ private:
     void RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                         bool flipped);
 
-    void DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped);
+    void DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped,
+                     bool show_hud = false);
     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
                           const Common::Rectangle<u32>& bottom_screen);
 
@@ -233,6 +241,9 @@ private:
     RasterizerVulkan rasterizer;
     std::unique_ptr<PresentWindow> secondary_present_window_ptr;
     DescriptorHeap present_heap;
+#ifdef RF_WAYLAND_OUTPUT
+    std::unique_ptr<HudResources> hud;
+#endif
     vk::UniquePipelineLayout present_pipeline_layout;
     /// With blending, and without it
     std::array<vk::Pipeline, PRESENT_PIPELINES> present_pipelines;

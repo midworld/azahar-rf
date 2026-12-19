@@ -314,6 +314,21 @@ if (ENABLE_VULKAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT AND NOT E
     if (TARGET PkgConfig::RF_WL)
         target_link_libraries(video_core PUBLIC PkgConfig::RF_WL)
         target_compile_definitions(video_core PUBLIC RF_WAYLAND_OUTPUT)
+        target_sources(video_core PRIVATE renderer_vulkan/wayland_hud.cpp)
+        find_program(RF_WAYLAND_SCANNER wayland-scanner NO_CMAKE_FIND_ROOT_PATH)
+        if (RF_WAYLAND_SCANNER)
+            set(protocol "${CMAKE_CURRENT_SOURCE_DIR}/renderer_vulkan/presentation-time.xml")
+            set(generated "${CMAKE_CURRENT_BINARY_DIR}/rf-presentation-time")
+            add_custom_command(OUTPUT "${generated}.h" "${generated}.c"
+                COMMAND "${RF_WAYLAND_SCANNER}" client-header "${protocol}" "${generated}.h"
+                COMMAND "${RF_WAYLAND_SCANNER}" private-code "${protocol}" "${generated}.c"
+                DEPENDS "${protocol}" VERBATIM)
+            target_sources(video_core PRIVATE "${generated}.h" "${generated}.c")
+            set_source_files_properties("${generated}.c" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+            set_source_files_properties(renderer_vulkan/wayland_hud.cpp PROPERTIES
+                INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}"
+                COMPILE_DEFINITIONS RF_PRESENTATION_TIME)
+        endif()
     else()
         message(STATUS "wayland-client 1.20 unavailable, Qt Wayland direct presentation disabled")
     endif()

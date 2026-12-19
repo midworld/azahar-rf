@@ -19,6 +19,9 @@
 #include "video_core/renderer_vulkan/vk_present_window.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
+#ifdef RF_WAYLAND_OUTPUT
+#include "video_core/renderer_vulkan/wayland_hud.h"
+#endif
 #include "vk_platform.h"
 
 #include <vk_mem_alloc.h>
@@ -155,6 +158,12 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
       drop_stale_frames{emu_window.GetWindowInfo().type == Frontend::WindowSystemType::Drm},
       last_render_surface{emu_window.GetWindowInfo().render_surface}, copy_meter{instance},
       drm_refresh_in_use{emu_window.GetWindowInfo().drm_mode_refresh} {
+#ifdef RF_WAYLAND_OUTPUT
+    if (is_main_window &&
+        emu_window.GetWindowInfo().type == Frontend::WindowSystemType::Wayland) {
+        hud = Frontend::WaylandHud::Create(emu_window.GetWindowInfo().display_connection);
+    }
+#endif
 #ifdef ANDROID
     draws_into_swapchain = use_present_thread;
 #endif
@@ -1135,6 +1144,10 @@ void PresentWindow::Show(Frame* frame) {
         // On a queue of its own that holds up nobody (see CopyToSwapchain).
         const bool own_queue = instance.HasSeparatePresentQueue();
         std::scoped_lock queue_lock{own_queue ? scheduler.present_mutex : scheduler.submit_mutex};
+#ifdef RF_WAYLAND_OUTPUT
+        if (hud)
+            hud->BeforePresent(emu_window.GetWindowInfo().render_surface);
+#endif
         swapchain.Present(frame->image_index, frame->render_ready, frame->present_id,
                           frame->desired_time);
     }
@@ -1378,6 +1391,10 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         if (is_main_window) {
             pacer.NoteQueued(frame->present_id, std::chrono::steady_clock::now());
         }
+#ifdef RF_WAYLAND_OUTPUT
+        if (hud)
+            hud->BeforePresent(emu_window.GetWindowInfo().render_surface);
+#endif
         if (own_queue) {
             submit_lock.unlock();
             // Another window may be presenting on that queue

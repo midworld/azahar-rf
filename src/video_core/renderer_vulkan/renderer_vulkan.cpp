@@ -34,6 +34,10 @@
 #include "video_core/host_shaders/vulkan_present_sgsr1_frag.h"
 #include "video_core/host_shaders/vulkan_present_vert.h"
 
+#ifdef RF_WAYLAND_OUTPUT
+#include "video_core/host_shaders/vulkan_hud_frag.h"
+#include "video_core/renderer_vulkan/wayland_hud.h"
+#endif
 #include "video_core/host_shaders/vulkan_cursor_frag.h"
 #include "video_core/host_shaders/vulkan_cursor_vert.h"
 
@@ -339,6 +343,26 @@ static bool IsLowRefreshRate() {
 }
 } // Anonymous namespace
 
+#ifdef RF_WAYLAND_OUTPUT
+struct RendererVulkan::HudResources {
+    static constexpr std::array<vk::DescriptorSetLayoutBinding, 1> Bindings{{
+        {0, vk::DescriptorType::eStorageBuffer, 1, vk::ShaderStageFlagBits::eFragment},
+    }};
+    HudResources(const Instance& instance, Scheduler& scheduler)
+        : buffer{instance, scheduler, vk::BufferUsageFlagBits::eStorageBuffer, 2 * 1024 * 1024},
+          heap{instance, scheduler.GetMasterSemaphore(), Bindings, 32} {}
+
+    // This stream has a single writer. The current bitmap always occupies
+    // its last commit. A changed bitmap gets a new region, never an in-place edit.
+    StreamBuffer buffer;
+    std::shared_ptr<const Frontend::WaylandHud::Bitmap> uploaded;
+    u32 bitmap_offset{};
+    DescriptorHeap heap;
+    vk::UniquePipelineLayout layout;
+    vk::Pipeline pipeline{};
+};
+#endif
+
 RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
                                Frontend::EmuWindow& window, Frontend::EmuWindow* secondary_window)
     : RendererBase{system, window, secondary_window}, memory{system.Memory()}, pica{pica_},
@@ -364,6 +388,12 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
     CompileShaders();
     BuildLayouts();
     BuildPipelines();
+#ifdef RF_WAYLAND_OUTPUT
+    if (Frontend::WaylandHud::Enabled() &&
+        window.GetWindowInfo().type == Frontend::WindowSystemType::Wayland) {
+        BuildHud();
+    }
+#endif
     LoadCustomShaders();
     preset_runner = std::make_unique<ShaderPresetRunner>(instance, scheduler,
                                                          main_present_window.GetSurfaceFormat());
@@ -423,6 +453,10 @@ RendererVulkan::~RendererVulkan() {
         vmaDestroyImage(instance.GetAllocator(), info.texture.image, info.texture.allocation);
     }
 
+#ifdef RF_WAYLAND_OUTPUT
+    if (hud)
+        device.destroyPipeline(hud->pipeline);
+#endif
     device.destroyPipeline(cursor_pipeline);
     device.destroyShaderModule(cursor_vertex_shader);
     device.destroyShaderModule(cursor_fragment_shader);
@@ -719,7 +753,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
         clear_color.float32[2] = Settings::values.bg_blue.GetValue();
         clear_color.float32[3] = 1.0f;
 
-        DrawScreens(frame, layout, flipped);
+        DrawScreens(frame, layout, flipped, !isSecondaryWindow);
         frame_rotation = 0;
         if (direct) {
             // (Of a frame that gets its image on the render thread they are not known yet)
@@ -862,7 +896,7 @@ void RendererVulkan::BuildLayouts() {
 }
 
 vk::Pipeline RendererVulkan::BuildPresentPipeline(vk::ShaderModule fragment_shader,
-                                                  bool blends) const {
+                                                  bool blends, vk::PipelineLayout hud_layout) const {
     const vk::VertexInputBindingDescription binding = {
         .binding = 0,
         .stride = sizeof(ScreenRectVertex),
@@ -912,11 +946,11 @@ vk::Pipeline RendererVulkan::BuildPresentPipeline(vk::ShaderModule fragment_shad
 
     const vk::PipelineColorBlendAttachmentState colorblend_attachment = {
         .blendEnable = blends,
-        .srcColorBlendFactor = vk::BlendFactor::eConstantAlpha,
-        .dstColorBlendFactor = vk::BlendFactor::eOneMinusConstantAlpha,
+        .srcColorBlendFactor = hud_layout ? vk::BlendFactor::eOne : vk::BlendFactor::eConstantAlpha,
+        .dstColorBlendFactor = hud_layout ? vk::BlendFactor::eOneMinusSrcAlpha : vk::BlendFactor::eOneMinusConstantAlpha,
         .colorBlendOp = vk::BlendOp::eAdd,
-        .srcAlphaBlendFactor = vk::BlendFactor::eConstantAlpha,
-        .dstAlphaBlendFactor = vk::BlendFactor::eOneMinusConstantAlpha,
+        .srcAlphaBlendFactor = hud_layout ? vk::BlendFactor::eOne : vk::BlendFactor::eConstantAlpha,
+        .dstAlphaBlendFactor = hud_layout ? vk::BlendFactor::eOneMinusSrcAlpha : vk::BlendFactor::eOneMinusConstantAlpha,
         .alphaBlendOp = vk::BlendOp::eAdd,
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                           vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
@@ -980,7 +1014,7 @@ vk::Pipeline RendererVulkan::BuildPresentPipeline(vk::ShaderModule fragment_shad
         .pDepthStencilState = &depth_info,
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_info,
-        .layout = *present_pipeline_layout,
+        .layout = hud_layout ? hud_layout : *present_pipeline_layout,
         .renderPass = main_present_window.Renderpass(),
     };
 
@@ -996,6 +1030,76 @@ vk::Pipeline RendererVulkan::BuildPresentPipeline(vk::ShaderModule fragment_shad
     }
     return {};
 }
+
+#ifdef RF_WAYLAND_OUTPUT
+void RendererVulkan::BuildHud() {
+    const auto device = instance.GetDevice();
+    auto resources = std::make_unique<HudResources>(instance, scheduler);
+    if (resources->buffer.Size() < sizeof(Frontend::WaylandHud::Bitmap))
+        return;
+    const auto set_layout = resources->heap.Layout();
+    const vk::PushConstantRange range{
+        vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0,
+        sizeof(PresentUniformData)};
+    resources->layout = device.createPipelineLayoutUnique(vk::PipelineLayoutCreateInfo{
+        .setLayoutCount = 1, .pSetLayouts = &set_layout,
+        .pushConstantRangeCount = 1, .pPushConstantRanges = &range});
+    const auto shader = Compile(HostShaders::VULKAN_HUD_FRAG, vk::ShaderStageFlagBits::eFragment, device);
+    if (!shader)
+        return;
+    resources->pipeline = BuildPresentPipeline(shader, true, *resources->layout);
+    device.destroyShaderModule(shader);
+    if (resources->pipeline)
+        hud = std::move(resources);
+}
+
+// The HUD is a final quad in the primary swapchain pass. It follows the same
+// logical-to-panel transform as the game and never touches the lower screen.
+void RendererVulkan::DrawHud() {
+    using Bitmap = Frontend::WaylandHud::Bitmap;
+    auto bitmap = Frontend::WaylandHud::CurrentBitmap();
+    if (!bitmap)
+        return;
+    constexpr float w = Bitmap::Width;
+    constexpr float h = Bitmap::Height;
+    const std::array<ScreenRectVertex, 4> corners{{
+        {0, 0, 0, 0}, {w, 0, w, 0}, {0, h, 0, h}, {w, h, w, h}}};
+    auto [vertices, offset, _] = vertex_buffer.Map(sizeof(corners), 16);
+    std::memcpy(vertices, corners.data(), sizeof(corners));
+    vertex_buffer.Commit(sizeof(corners));
+    if (hud->uploaded != bitmap) {
+        constexpr u32 bytes = sizeof(Bitmap::rgba);
+        auto [data, start, wrapped] = hud->buffer.Map(bytes, 16);
+        std::memcpy(data, bitmap->rgba.data(), bytes);
+        hud->buffer.Commit(bytes);
+        hud->bitmap_offset = start;
+        hud->uploaded = std::move(bitmap);
+    }
+    const auto set = hud->heap.Commit();
+    update_queue.AddBuffer(set, 0, hud->buffer.Handle(), 0, VK_WHOLE_SIZE,
+                           vk::DescriptorType::eStorageBuffer);
+
+    PresentUniformData info{};
+    info.modelview = draw_info.modelview;
+    info.screen_id_l = static_cast<int>(hud->bitmap_offset / sizeof(u32));
+    info.screen_id_r = Bitmap::Width;
+    info.image_size.y = h;
+    // Keep the pixel range until this draw is consumed, including unchanged frames.
+    hud->buffer.RetainLastCommit();
+    scheduler.Record([this, frame = drawn_frame, set, info, first = offset / sizeof(ScreenRectVertex)](
+                         vk::CommandBuffer cmd) {
+        if (!frame->framebuffer)
+            return;
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, hud->pipeline);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *hud->layout, 0, set, {});
+        cmd.pushConstants(*hud->layout,
+                          vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
+                          0, sizeof(info), &info);
+        cmd.bindVertexBuffers(0, vertex_buffer.Handle(), {0});
+        cmd.draw(4, 1, static_cast<u32>(first), 0);
+    });
+}
+#endif
 
 void RendererVulkan::BuildPipelines() {
     // (The post-processing shaders' ones are made when they are loaded)
@@ -1696,7 +1800,7 @@ void RendererVulkan::DrawBottomScreen(const Layout::FramebufferLayout& layout,
 }
 
 void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout,
-                                 bool flipped) {
+                                 bool flipped, [[maybe_unused]] bool show_hud) {
     drawn_frame = frame;
     if (settings.bg_color_update_requested.exchange(false)) {
         clear_color.float32[0] = Settings::values.bg_red.GetValue();
@@ -1759,6 +1863,10 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         }
     }
 
+#ifdef RF_WAYLAND_OUTPUT
+    if (show_hud && hud)
+        DrawHud();
+#endif
     DrawCursor(layout);
 
     scheduler.Record(
