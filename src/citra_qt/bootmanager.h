@@ -194,6 +194,9 @@ private:
 #endif
 
     QWidget* child_widget = nullptr;
+#ifdef RF_WAYLAND_OUTPUT
+    std::unique_ptr<QObject> output_watch;
+#endif
 
     EmuThread* emu_thread;
     Core::System& system;

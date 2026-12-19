@@ -61,8 +61,9 @@ void Swapchain::SetNativeScale(float scale) {
 }
 
 Swapchain::Swapchain(const Instance& instance_, u32 width, u32 height, vk::SurfaceKHR surface_,
-                     bool low_refresh_rate, bool secondary_spare_)
-    : instance{instance_}, surface{surface_}, secondary_spare{secondary_spare_} {
+                     bool low_refresh_rate, bool secondary_spare_, bool prefer_mailbox_)
+    : instance{instance_}, surface{surface_}, secondary_spare{secondary_spare_},
+      prefer_mailbox{prefer_mailbox_} {
     FindPresentFormat();
     SetPresentMode();
     Create(width, height, surface, low_refresh_rate);
@@ -331,6 +332,14 @@ void Swapchain::SetPresentMode() {
         return;
     }
 
+    // Wayland FIFO can block the shared queue at present. Keep the existing
+    // policy on timed outputs, where dual-refresh mods verify FIFO ordering
+    // before the loader has determined the active refresh multiplier.
+    if (prefer_mailbox && has_mailbox && !instance.IsDisplayTimingSupported()) {
+        present_mode = vk::PresentModeKHR::eMailbox;
+        return;
+    }
+
     const auto frame_limit = Settings::GetFrameLimit();
 
     // If vsync is enabled attempt to use mailbox mode in case the user wants to speedup/slowdown
@@ -375,7 +384,7 @@ void Swapchain::SetSurfaceProperties() {
         image_count = std::min(image_count, capabilities.maxImageCount);
     }
 
-    // An X11 compositor can retain the secondary output while the next
+    // A desktop compositor can retain the secondary output while the next
     // buffer is acquired. Keep both game and offscreen frame limits intact.
     spare_requested = secondary_spare && present_mode == vk::PresentModeKHR::eImmediate &&
                       image_count == 4 &&
@@ -404,10 +413,34 @@ void Swapchain::SetSurfaceProperties() {
     } else if (!(capabilities.supportedTransforms & transform)) {
         transform = capabilities.currentTransform;
     }
-    // Android shows an image of another size than its surface's enlarged to that, where it can with the
-    // scaler of the display's hardware
     output_percent = WantedOutputPercent();
     applied_native = AppliedNative(native_scale.load(std::memory_order_relaxed), output_percent);
+
+    // Let WSI own the Wayland buffer transform. If it only accepts identity,
+    // retain the logical extent and leave rotation to the compositor.
+    if (output_rotation && transform == vk::SurfaceTransformFlagBitsKHR::eIdentity &&
+        capabilities.currentTransform == transform && output_percent == 100 && !applied_native &&
+        capabilities.currentExtent.width == std::numeric_limits<u32>::max() &&
+        extent == vk::Extent2D{width, height}) {
+        using Transform = vk::SurfaceTransformFlagBitsKHR;
+        const auto requested = output_rotation == 90    ? Transform::eRotate90
+                               : output_rotation == 180 ? Transform::eRotate180
+                                                        : Transform::eRotate270;
+        const auto target = output_rotation == 180 ? extent : vk::Extent2D{height, width};
+        if ((capabilities.supportedTransforms & requested) &&
+            target.width >= capabilities.minImageExtent.width &&
+            target.width <= capabilities.maxImageExtent.width &&
+            target.height >= capabilities.minImageExtent.height &&
+            target.height <= capabilities.maxImageExtent.height) {
+            pre_rotation = output_rotation;
+            extent = target;
+            transform = requested;
+        }
+        LOG_INFO(Render_Vulkan, "Wayland rotation requested={} applied={} preTransform={}",
+                 output_rotation, pre_rotation, vk::to_string(transform));
+    }
+    // Android shows an image of another size than its surface's enlarged to that, where it can with the
+    // scaler of the display's hardware
     if (applied_native != 0) {
         // As large as the screens are in the game's own pixels
         output_percent = 100;

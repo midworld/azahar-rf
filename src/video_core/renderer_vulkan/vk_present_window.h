@@ -111,8 +111,8 @@ public:
         return draws_into_swapchain;
     }
 
-    std::optional<vk::Format> X11DirectFormat() const noexcept {
-        return x11_direct ? std::optional{GetSurfaceFormat()} : std::nullopt;
+    std::optional<vk::Format> DesktopDirectFormat() const noexcept {
+        return desktop_direct ? std::optional{GetSurfaceFormat()} : std::nullopt;
     }
 
     /// Let pending binds finish, cancelling stalled image acquisition on shutdown.
@@ -203,7 +203,7 @@ private:
     void UpdateImageWait();
     /// Whether something changed that the swapchain was made for
     bool IsOutdated();
-    void LogX11PresentPath() const;
+    void LogDesktopPresentPath() const;
 
     /// Tells the frame pacer and the hitch tracker about the display behind the swapchain.
     void UpdateDisplay();
@@ -265,8 +265,8 @@ private:
     GpuSpanMeter copy_meter;
 
     bool draws_into_swapchain{};
-    bool x11_direct{};
-    std::string_view x11_present_reason;
+    bool desktop_direct{};
+    std::string_view desktop_present_reason;
     /// Images at hand to be drawn into, being drawn into or on their way to the display, at the most:
     /// handing one over takes until the display has taken the one before, and what is to be drawn
     /// next is not to wait for that. The display keeps as many as the swapchain must have.
@@ -275,8 +275,9 @@ private:
     // acquired and not presented, those of them that are being drawn into, whether one is being
     // presented, and whether there is no surface to get any from
     vk::Extent2D requested_extent{};
+    u32 requested_rotation{};
     /// Stop issuing frames for the old images while the presenter drains or replaces them.
-    bool x11_reconfigure{};
+    bool desktop_reconfigure{};
     bool drain_late_binds{};
     bool wants_images{};
     bool waits_for_image{};

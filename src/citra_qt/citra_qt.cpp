@@ -55,6 +55,10 @@
 #include "citra_qt/applets/mii_selector.h"
 #include "citra_qt/applets/swkbd.h"
 #include "citra_qt/bootmanager.h"
+#ifdef RF_WAYLAND_OUTPUT
+#include "citra_qt/wayland_output.h"
+#include "core/frontend/desktop_presentation.h"
+#endif
 #include "citra_qt/bundled_mods.h"
 #ifdef ENABLE_DRM_LEASE
 #include "citra_qt/drm_lease/drm_lease_window.h"
@@ -3164,8 +3168,19 @@ void GMainWindow::UpdateSecondaryWindowVisibility() {
     }
 #endif
     if (Settings::values.layout_option.GetValue() == Settings::LayoutOption::SeparateWindows) {
-        secondary_window->restoreGeometry(UISettings::values.secondarywindow_geometry);
-        secondary_window->show();
+#ifdef RF_WAYLAND_OUTPUT
+        // A settings refresh must not restore windowed geometry over a live
+        // fullscreen surface. Restore the saved geometry only for normal show.
+        const bool placed = Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::Vulkan &&
+                            Frontend::WantsWaylandDirect(*secondary_window) &&
+                            Frontend::ShowOnOtherOutput(render_window->window(), secondary_window);
+#else
+        constexpr bool placed = false;
+#endif
+        if (!placed) {
+            secondary_window->restoreGeometry(UISettings::values.secondarywindow_geometry);
+            secondary_window->show();
+        }
     } else {
         UISettings::values.secondarywindow_geometry = secondary_window->saveGeometry();
         secondary_window->hide();

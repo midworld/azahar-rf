@@ -29,6 +29,10 @@
 #include <xcb/xcb.h>
 #endif
 #include "citra_qt/bootmanager.h"
+#ifdef RF_WAYLAND_OUTPUT
+#include "citra_qt/wayland_output.h"
+#include "core/frontend/desktop_presentation.h"
+#endif
 #include "citra_qt/citra_qt.h"
 #include "citra_qt/util/util.h"
 #include "common/checked.h"
@@ -990,7 +994,17 @@ bool GRenderWindow::InitRenderTarget() {
 
     // Update the Window System information with the new render target
     window_info = GetWindowSystemInfo(child_widget->windowHandle());
-    if (window_info.type == Frontend::WindowSystemType::X11) {
+#ifdef RF_WAYLAND_OUTPUT
+    output_watch.reset();
+    output_rotation.Set(0, 0, 0);
+    if (graphics_api == Settings::GraphicsAPI::Vulkan && Frontend::WantsWaylandDirect(*this) &&
+        window_info.display_connection && window_info.render_surface) {
+        output_watch = std::make_unique<Frontend::OutputWatch>(
+            child_widget, window_info.display_connection, output_rotation);
+    }
+#endif
+    if (window_info.type == Frontend::WindowSystemType::X11 ||
+        window_info.type == Frontend::WindowSystemType::Wayland) {
         presentation_stop = std::stop_source{};
     }
 
@@ -1009,6 +1023,10 @@ bool GRenderWindow::InitRenderTarget() {
 }
 
 void GRenderWindow::ReleaseRenderTarget() {
+#ifdef RF_WAYLAND_OUTPUT
+    output_watch.reset();
+    output_rotation.Set(0, 0, 0);
+#endif
     if (child_widget) {
         layout()->removeWidget(child_widget);
         child_widget->deleteLater();

@@ -13,6 +13,7 @@
 #include "common/polyfill_thread.h"
 #include "core/3ds.h"
 #include "core/frontend/framebuffer_layout.h"
+#include "core/frontend/output_rotation.h"
 
 namespace Common {
 class DynamicLibrary;
@@ -317,6 +318,10 @@ public:
         return {};
     }
 
+    u32 GetOutputRotation(u32 width, u32 height) const {
+        return output_rotation.Get(width, height);
+    }
+
     Settings::StereoRenderOption get3DMode() const;
 
 protected:
@@ -352,6 +357,7 @@ protected:
     bool is_secondary{};
     bool strict_context_required{};
     WindowSystemInfo window_info;
+    OutputRotation output_rotation;
     std::stop_source presentation_stop{std::nostopstate};
 
 private:

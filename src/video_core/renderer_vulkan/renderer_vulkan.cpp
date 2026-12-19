@@ -380,7 +380,7 @@ void RendererVulkan::CreateSecondaryWindow() {
 #else
     secondary_present_window_ptr = std::make_unique<PresentWindow>(
         *secondary_window, instance, scheduler, IsLowRefreshRate(),
-        main_present_window.X11DirectFormat());
+        main_present_window.DesktopDirectFormat());
 #endif
 }
 

@@ -11,6 +11,7 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "common/trace_markers.h"
+#include "core/frontend/desktop_presentation.h"
 #include "core/frontend/dual_refresh.h"
 #include "core/frontend/emu_window.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -28,39 +29,20 @@ namespace Vulkan {
 
 namespace {
 
-std::optional<bool> X11DirectRequest() {
-#if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
-    static const std::optional<bool> mode = []() -> std::optional<bool> {
-        const char* value = std::getenv("AZAHAR_VK_X11_DIRECT");
-        const std::string_view request = value ? value : "";
-        if (request == "0" || request == "1") {
-            return request == "1";
-        }
-        return std::nullopt;
-    }();
-    return mode;
-#else
-    return std::nullopt;
+bool DirectSurface(Frontend::WindowSystemType type) {
+#ifdef RF_WAYLAND_OUTPUT
+    if (type == Frontend::WindowSystemType::Wayland) {
+        return true;
+    }
 #endif
-}
-
-bool RequestsSecondaryX11Direct() {
-#if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
-    static const bool enabled = [] {
-        const char* value = std::getenv("AZAHAR_VK_X11_DIRECT_BOTH");
-        return value && std::string_view{value} == "1";
-    }();
-    return enabled;
-#else
-    return false;
-#endif
+    return type == Frontend::WindowSystemType::X11;
 }
 
 bool UseSecondarySpare(Frontend::EmuWindow& window) {
 #if defined(__linux__) && defined(ENABLE_QT) && !defined(__ANDROID__) && !defined(HAVE_LIBRETRO)
     const auto* flag = std::getenv("AZAHAR_VK_X11_AUX_SPARE");
     return flag && std::string_view{flag} == "1" && window.isSecondary() &&
-           window.GetWindowInfo().type == Frontend::WindowSystemType::X11 &&
+           DirectSurface(window.GetWindowInfo().type) &&
            Settings::values.async_presentation.GetValue();
 #else
     return false;
@@ -151,7 +133,7 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
       surface{CreateSurface(instance.GetInstance(), emu_window)}, next_surface{surface},
       swapchain{instance, emu_window.GetFramebufferLayout().width,
                 emu_window.GetFramebufferLayout().height, surface, low_refresh_rate_,
-                UseSecondarySpare(emu_window)},
+                UseSecondarySpare(emu_window), Frontend::WantsWaylandDirect(emu_window)},
       // The two windows share pipelines. When their formats differ, draw into an
       // offscreen image of the main format and blit it to the secondary surface.
       offscreen_format{direct_main_format.value_or(swapchain.GetSurfaceFormat().format)},
@@ -176,35 +158,35 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
 #ifdef ANDROID
     draws_into_swapchain = use_present_thread;
 #endif
-    if (const auto request = X11DirectRequest()) {
+    if (const auto request = Frontend::DesktopOutput().direct) {
         if (!*request) {
-            x11_present_reason = "disabled";
-        } else if (!is_main_window && !RequestsSecondaryX11Direct()) {
-            x11_present_reason = "secondary";
-        } else if (emu_window.GetWindowInfo().type != Frontend::WindowSystemType::X11) {
-            x11_present_reason = "non-x11";
+            desktop_present_reason = "disabled";
+        } else if (!is_main_window && !Frontend::DesktopOutput().both) {
+            desktop_present_reason = "secondary";
+        } else if (!DirectSurface(emu_window.GetWindowInfo().type)) {
+            desktop_present_reason = "unsupported-window-system";
         } else if (!use_present_thread) {
-            x11_present_reason = "sync";
+            desktop_present_reason = "sync";
         } else if (!is_main_window && !direct_main_format) {
-            x11_present_reason = "main-offscreen";
+            desktop_present_reason = "main-offscreen";
         } else if (!is_main_window && direct_main_format != GetSurfaceFormat()) {
-            x11_present_reason = "format";
+            desktop_present_reason = "format";
         } else {
             const auto physical = instance.GetPhysicalDevice();
             try {
                 const auto capabilities = physical.getSurfaceCapabilitiesKHR(surface);
-                x11_direct =
+                desktop_direct =
                     !swapchain.NeedsRecreation() &&
                     (capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eColorAttachment) &&
                     physical.getSurfaceSupportKHR(instance.GetPresentQueueFamilyIndex(), surface);
             } catch (const vk::SurfaceLostKHRError&) {
-                x11_direct = false;
+                desktop_direct = false;
             }
-            x11_present_reason = x11_direct ? "enabled" : "surface";
-            draws_into_swapchain = x11_direct;
+            desktop_present_reason = desktop_direct ? "enabled" : "surface";
+            draws_into_swapchain = desktop_direct;
         }
     }
-    LogX11PresentPath();
+    LogDesktopPresentPath();
     UpdateDisplay();
     if (draws_into_swapchain) {
         MakeImageFrames();
@@ -265,12 +247,12 @@ void PresentWindow::BeginShutdown() {
         std::scoped_lock lock{queue_mutex};
         // The renderer still has a live worker. Let it bind frames already in flight
         // unless the presenter cannot obtain another image.
-        if (x11_direct && late_unbound != 0) {
+        if (desktop_direct && late_unbound != 0) {
             drain_late_binds = true;
             return;
         }
         closing = true;
-        if (x11_direct) {
+        if (desktop_direct) {
             wants_images = false;
         }
     }
@@ -421,7 +403,7 @@ void PresentWindow::MakeImageFrames() {
         frame.image = images[i];
         frame.image_index = i;
         frame.rotation = swapchain.GetPreRotation();
-        frame.explicit_acquire = x11_direct;
+        frame.explicit_acquire = desktop_direct;
         frame.renderpass = direct_renderpass;
         frame.renderpass_uncleared = direct_renderpass_uncleared;
         frame.render_ready = device.createSemaphore({});
@@ -500,28 +482,34 @@ Frame* PresentWindow::GetRenderFrame() {
 
     if (draws_into_swapchain) {
         std::unique_lock lock{queue_mutex};
-        // The first X11 request and a new layout must start with an acquired image.
-        bool allow_late = !x11_direct || wants_images;
-        if (x11_direct) {
+        // The first desktop request and a new layout must start with an acquired image.
+        bool allow_late = !desktop_direct || wants_images;
+        if (desktop_direct) {
             // Do not give a new layout an old image, or enqueue more late binds behind a
             // pending resize. Only the presenter touches the live swapchain.
-            if (x11_reconfigure) {
-                free_cv.wait(lock, [this] { return !x11_reconfigure || closing; });
+            if (desktop_reconfigure) {
+                free_cv.wait(lock, [this] { return !desktop_reconfigure || closing; });
             }
             if (closing) {
                 return nullptr;
             }
             const auto& layout = emu_window.GetFramebufferLayout();
             const vk::Extent2D extent{layout.width, layout.height};
-            const vk::Extent2D active{image_shape.width, image_shape.height};
-            const bool resized = extent != requested_extent && extent != active;
+            const u32 rotation = emu_window.GetOutputRotation(extent.width, extent.height);
+            const bool sideways = image_shape.rotation == 90 || image_shape.rotation == 270;
+            const vk::Extent2D active = sideways
+                ? vk::Extent2D{image_shape.height, image_shape.width}
+                : vk::Extent2D{image_shape.width, image_shape.height};
+            const bool resized = rotation != requested_rotation ||
+                                 (extent != requested_extent && extent != active);
             requested_extent = extent;
+            requested_rotation = rotation;
             if (resized || vsync_enabled != Settings::values.use_vsync.GetValue()) {
                 allow_late = false;
-                x11_reconfigure = true;
+                desktop_reconfigure = true;
                 wants_images = true;
                 frame_cv.notify_all();
-                free_cv.wait(lock, [this] { return !x11_reconfigure || closing; });
+                free_cv.wait(lock, [this] { return !desktop_reconfigure || closing; });
                 if (closing) {
                     return nullptr;
                 }
@@ -538,9 +526,9 @@ Frame* PresentWindow::GetRenderFrame() {
             }
             // (All of them under way: the render thread is that far behind. Waited for.)
             free_cv.wait(lock, [this] {
-                return (!late_in_use[next_late_frame] && !x11_reconfigure) || closing;
+                return (!late_in_use[next_late_frame] && !desktop_reconfigure) || closing;
             });
-            if (late_in_use[next_late_frame] || (x11_direct && closing)) {
+            if (late_in_use[next_late_frame] || (desktop_direct && closing)) {
                 // (The window is going away, and this place is still the render thread's: no
                 // frame is drawn any more)
                 return nullptr;
@@ -569,11 +557,11 @@ Frame* PresentWindow::GetRenderFrame() {
             frame_cv.notify_all();
         }
         free_cv.wait(lock, [this] {
-            return (!free_queue.empty() && !x11_reconfigure) || surface_lost ||
-                   (x11_direct && closing);
+            return (!free_queue.empty() && !desktop_reconfigure) || surface_lost ||
+                   (desktop_direct && closing);
         });
         waits_for_image = false;
-        if (free_queue.empty() || (x11_direct && closing)) {
+        if (free_queue.empty() || (desktop_direct && closing)) {
             return nullptr;
         }
         Frame* frame = free_queue.front();
@@ -636,11 +624,11 @@ void PresentWindow::BindLate(Frame* frame) {
         }
         waits_for_image = false;
         late_unbound--;
-        // A forced X11 rebuild can race an outstanding placeholder. No image has been
+        // A forced desktop rebuild can race an outstanding placeholder. No image has been
         // bound yet. PrepareDraw will use the replacement image's actual extent.
         if (!free_queue.empty() && !surface_lost && !closing &&
             (frame->generation == image_generation ||
-             (x11_direct && frame->rotation == image_shape.rotation))) {
+             (desktop_direct && frame->rotation == image_shape.rotation))) {
             image = free_queue.front();
             free_queue.pop();
             images_drawn_into++;
@@ -883,7 +871,7 @@ void PresentWindow::DropFrame(Frame* frame) {
 }
 
 bool PresentWindow::CancelStalledAcquire() {
-    if (!x11_direct) {
+    if (!desktop_direct) {
         return false;
     }
     // Qt may be joining the emulation thread before renderer teardown. Check only
@@ -915,7 +903,7 @@ void PresentWindow::DirectPresentThread(std::stop_token token) {
             std::unique_lock lock{queue_mutex};
             const auto has_frame = [this] { return !present_queue.empty(); };
             const auto wants_image = [this] {
-                if (x11_reconfigure && late_unbound == 0) {
+                if (desktop_reconfigure && late_unbound == 0) {
                     return !closing && images_drawn_into == 0;
                 }
                 return wants_images && images_held < IMAGES_AHEAD;
@@ -923,7 +911,7 @@ void PresentWindow::DirectPresentThread(std::stop_token token) {
             if (pause.count() != 0 && !has_frame()) {
                 frame_cv.wait_for(lock, pause, [&] {
                     return has_frame() || token.stop_requested() ||
-                           ((waits_for_image || x11_reconfigure) && images_drawn_into == 0);
+                           ((waits_for_image || desktop_reconfigure) && images_drawn_into == 0);
                 });
             } else {
                 Common::CondvarWait(frame_cv, lock, token,
@@ -956,7 +944,7 @@ void PresentWindow::DirectPresentThread(std::stop_token token) {
         pause = std::chrono::milliseconds{0};
 
         acquire_ticks[frame->acquire_slot] = frame->tick;
-        if (x11_direct || !swapchain.NeedsRecreation()) {
+        if (desktop_direct || !swapchain.NeedsRecreation()) {
             Show(frame);
         }
         {
@@ -972,28 +960,30 @@ void PresentWindow::DirectPresentThread(std::stop_token token) {
 }
 
 bool PresentWindow::IsOutdated() {
-    if (x11_direct) {
+    if (desktop_direct) {
         std::scoped_lock lock{queue_mutex};
         // Keep acquiring for late binds and presenting in FIFO order until the old
         // generation has no consumer. Unused acquired images need no presentation.
-        return x11_reconfigure && !closing && late_unbound == 0 && images_drawn_into == 0 &&
+        return desktop_reconfigure && !closing && late_unbound == 0 && images_drawn_into == 0 &&
                present_queue.empty();
     }
     return swapchain.IsOutputOutdated();
 }
 
-void PresentWindow::LogX11PresentPath() const {
-    if (x11_present_reason.empty()) {
+void PresentWindow::LogDesktopPresentPath() const {
+    if (desktop_present_reason.empty()) {
         return;
     }
     const auto extent = swapchain.GetExtent();
-    LOG_INFO(Render_Vulkan, "VK_X11_PRESENT window={} path={} reason={} extent={}x{} mode={}",
+    const bool wayland = emu_window.GetWindowInfo().type == Frontend::WindowSystemType::Wayland;
+    LOG_INFO(Render_Vulkan, "{} window={} path={} reason={} extent={}x{} mode={}",
+             wayland ? "VK_WAYLAND_PRESENT" : "VK_X11_PRESENT",
              is_main_window ? "main" : "secondary", draws_into_swapchain ? "direct" : "offscreen",
-             x11_present_reason, extent.width, extent.height, swapchain.GetPresentModeName());
+             desktop_present_reason, extent.width, extent.height, swapchain.GetPresentModeName());
 }
 
 bool PresentWindow::AcquireAhead(std::chrono::nanoseconds patience, std::stop_token token) {
-    if (x11_direct && IsOutdated() && !RemakeImages(false, token)) {
+    if (desktop_direct && IsOutdated() && !RemakeImages(false, token)) {
         return false;
     }
     MasterSemaphore* const gpu = scheduler.GetMasterSemaphore();
@@ -1022,7 +1012,7 @@ bool PresentWindow::AcquireAhead(std::chrono::nanoseconds patience, std::stop_to
         if (swapchain.NeedsRecreation()) {
             // X11 can return OUT_OF_DATE on the first acquire. Rebuild on the
             // same surface before reporting a lost surface to the waiting draw.
-            RemakeImages(!x11_direct, token);
+            RemakeImages(!desktop_direct, token);
         }
         return false;
     }
@@ -1068,19 +1058,20 @@ bool PresentWindow::RemakeImages(bool new_surface, std::stop_token token) {
         }
         {
             std::unique_lock lock{queue_mutex};
-            if (x11_direct) {
+            if (desktop_direct) {
                 // An acquire failure can also trigger this path before a requested resize.
                 // No new binds to the old chain once we start waiting for submit callbacks.
-                x11_reconfigure = true;
+                desktop_reconfigure = true;
                 free_queue = {};
             }
             Common::CondvarWait(frame_cv, lock, token,
                                 [this] { return images_drawn_into == 0; });
-            if (token.stop_requested() || (x11_direct && closing)) {
+            if (token.stop_requested() || (desktop_direct && closing)) {
                 return false;
             }
             extent = requested_extent;
-            if (x11_direct) {
+            swapchain.SetOutputRotation(requested_rotation);
+            if (desktop_direct) {
                 // An acquired image already submitted to the GPU still gets its one
                 // presentation attempt. WSI may report OUT_OF_DATE for it as well.
                 while (!present_queue.empty()) {
@@ -1106,7 +1097,7 @@ bool PresentWindow::RemakeImages(bool new_surface, std::stop_token token) {
                 instance.GetPresentQueue().waitIdle();
             }
             DestroyImageFrames();
-            if (x11_direct) {
+            if (desktop_direct) {
                 vsync_enabled = Settings::values.use_vsync.GetValue();
             } else {
                 const auto& layout = emu_window.GetFramebufferLayout();
@@ -1115,7 +1106,7 @@ bool PresentWindow::RemakeImages(bool new_surface, std::stop_token token) {
             swapchain.Create(extent.width, extent.height, surface, low_refresh_rate);
             if (!swapchain.NeedsRecreation()) {
                 MakeImageFrames();
-                LogX11PresentPath();
+                LogDesktopPresentPath();
             }
         }
         // (The surface may have gone again meanwhile)
@@ -1125,7 +1116,7 @@ bool PresentWindow::RemakeImages(bool new_surface, std::stop_token token) {
     {
         std::scoped_lock lock{queue_mutex};
         surface_lost = false;
-        x11_reconfigure = false;
+        desktop_reconfigure = false;
     }
     free_cv.notify_all();
     return true;
@@ -1201,7 +1192,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         std::scoped_lock submit_lock{scheduler.submit_mutex};
         graphics_queue.waitIdle();
         swapchain.Create(frame->width, frame->height, surface, low_refresh_rate);
-        LogX11PresentPath();
+        LogDesktopPresentPath();
         UpdateDisplay();
     };
 
@@ -1416,9 +1407,8 @@ vk::RenderPass PresentWindow::CreateRenderpass(vk::AttachmentLoadOp load_op,
     // An explicit layout transition preserves compatibility with the offscreen render pass used
     // by the shared pipelines and by the secondary window.
     const bool explicit_acquire =
-        direct && X11DirectRequest().value_or(false) &&
-        emu_window.GetWindowInfo().type == Frontend::WindowSystemType::X11 &&
-        (!emu_window.isSecondary() || RequestsSecondaryX11Direct());
+        direct && DirectSurface(emu_window.GetWindowInfo().type) &&
+        Frontend::DesktopOutput().Requested(emu_window.isSecondary());
     const vk::AttachmentReference color_ref = {
         .attachment = 0,
         .layout = final_layout == vk::ImageLayout::ePresentSrcKHR
