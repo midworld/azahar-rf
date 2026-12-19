@@ -117,6 +117,12 @@ public:
         return images;
     }
 
+    // Re-evaluated on each swapchain creation. Raw image blits bypass the
+    // screen view's force-opaque alpha swizzle.
+    bool SupportsOpaqueBlit() const {
+        return transfer_dst && composite_alpha == vk::CompositeAlphaFlagBitsKHR::eOpaque;
+    }
+
     vk::SurfaceFormatKHR GetSurfaceFormat() const {
         return surface_format;
     }
@@ -191,6 +197,7 @@ private:
     std::atomic<u32> native_scale{0};
     u32 applied_native{};
     vk::CompositeAlphaFlagBitsKHR composite_alpha;
+    bool transfer_dst{};
     std::vector<vk::Image> images;
     std::vector<vk::Semaphore> image_acquired;
     std::vector<vk::Semaphore> present_ready;

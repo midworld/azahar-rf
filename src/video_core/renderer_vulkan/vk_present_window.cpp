@@ -19,6 +19,7 @@
 #include "video_core/renderer_vulkan/vk_present_window.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
+#include "video_core/renderer_vulkan/vk_turnip_output.h"
 #ifdef RF_WAYLAND_OUTPUT
 #include "video_core/renderer_vulkan/wayland_hud.h"
 #endif
@@ -313,6 +314,7 @@ PresentWindow::~PresentWindow() {
     device.destroyRenderPass(present_renderpass_uncleared);
     device.destroyRenderPass(direct_renderpass);
     device.destroyRenderPass(direct_renderpass_uncleared);
+    device.destroyRenderPass(overlay_pass);
     if (draws_into_swapchain) {
         return;
     }
@@ -404,6 +406,13 @@ void PresentWindow::MakeImageFrames() {
     const vk::Format format = swapchain.GetSurfaceFormat().format;
     const vk::Extent2D extent = swapchain.GetExtent();
     const auto images = swapchain.Images();
+    const bool can_blit = instance.SupportsRotatedOutput() && draws_into_swapchain &&
+                          TurnipOutput::SupportsSurface(emu_window.GetWindowInfo().type) &&
+                          blit_supported && swapchain.SupportsOpaqueBlit();
+    if (can_blit && !overlay_pass) {
+        overlay_pass =
+            CreateRenderpass(vk::AttachmentLoadOp::eLoad, vk::ImageLayout::ePresentSrcKHR);
+    }
     swap_chain.assign(images.size(), Frame{});
     for (u32 i = 0; i < images.size(); i++) {
         Frame& frame = swap_chain[i];
@@ -413,6 +422,7 @@ void PresentWindow::MakeImageFrames() {
         frame.image_index = i;
         frame.rotation = swapchain.GetPreRotation();
         frame.explicit_acquire = desktop_direct;
+        frame.overlay_pass = can_blit ? overlay_pass : vk::RenderPass{};
         frame.renderpass = direct_renderpass;
         frame.renderpass_uncleared = direct_renderpass_uncleared;
         frame.render_ready = device.createSemaphore({});
@@ -1449,8 +1459,11 @@ vk::RenderPass PresentWindow::CreateRenderpass(vk::AttachmentLoadOp load_op,
         .storeOp = vk::AttachmentStoreOp::eStore,
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
         .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
-        .initialLayout = explicit_acquire ? vk::ImageLayout::eColorAttachmentOptimal
-                                          : vk::ImageLayout::eUndefined,
+        // A blit transitions the image explicitly, including on surfaces where
+        // a normal draw acquires implicitly. Keep the same subpass dependencies.
+        .initialLayout = explicit_acquire || load_op == vk::AttachmentLoadOp::eLoad
+                             ? vk::ImageLayout::eColorAttachmentOptimal
+                             : vk::ImageLayout::eUndefined,
         .finalLayout = final_layout,
     };
 

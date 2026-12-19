@@ -2482,6 +2482,7 @@ bool RasterizerVulkan::AccelerateDisplay(const Pica::FramebufferConfig& config,
         screen_info.image_height = shown->height;
         screen_info.image = shown->image;
         screen_info.format = shown->format;
+        screen_info.blit_source = true;
         if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::PassLog) != 0)
             [[unlikely]] {
             LOG_INFO(Render_Vulkan,
@@ -2504,6 +2505,10 @@ bool RasterizerVulkan::AccelerateDisplay(const Pica::FramebufferConfig& config,
     screen_info.image_height = scaled_height;
     screen_info.image = src_surface.Image();
     screen_info.format = src_surface.traits.native;
+    // A replacement texture can have a different size from its guest surface.
+    const auto extent = src_surface.ImageExtent();
+    screen_info.blit_source = !src_surface.IsCustom() && extent.width == scaled_width &&
+                              extent.height == scaled_height;
     if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::PassLog) != 0) [[unlikely]] {
         LOG_INFO(Render_Vulkan,
                  "PassLog: screen buffer @{:08X} shown from image {:X} (its surface's), frame {}",

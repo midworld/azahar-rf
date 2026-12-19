@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <catch2/catch_test_macros.hpp>
 #include <nihstro/shader_bytecode.h>
 #include "video_core/heuristics/downscaled_target_policy.h"
@@ -23,6 +24,7 @@
 #include "video_core/renderer_vulkan/vk_in_place_policy.h"
 #include "video_core/renderer_vulkan/vk_render_pass_policy.h"
 #include "video_core/renderer_vulkan/vk_stand_in_config.h"
+#include "video_core/renderer_vulkan/vk_turnip_output.h"
 #include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/shader_uniforms.h"
@@ -1324,6 +1326,158 @@ TEST_CASE("Shared VRAM pending writes cover whole watched pages", "[video_core][
     CHECK_FALSE(InPlaceData::SharesPage(0x18000040, 8192, 0x18003000, 1));
     CHECK_FALSE(InPlaceData::SharesPage(0x18000040, 8192, 0x18000100, 0));
     CHECK_FALSE(InPlaceData::SharesPage(0x18000040, 8192, 0x17fff000, 4096));
+}
+
+TEST_CASE("Turnip output limits acceleration to supported Adreno devices", "[turnip_output]") {
+    using namespace Vulkan::TurnipOutput;
+    using Frontend::WindowSystemType;
+    constexpr Device duo{.surface = WindowSystemType::Wayland,
+                         .turnip = true,
+                         .vendor = 0x5143,
+                         .chip = 0x06010000,
+                         .mesa = 0x06803002,
+                         .copy_commands2 = true,
+                         .rotated_copy = true};
+    CHECK(SupportsDevice(duo));
+    auto other = duo;
+    other.surface = WindowSystemType::Android;
+    CHECK(SupportsDevice(other));
+    for (auto surface : {WindowSystemType::X11, WindowSystemType::Headless,
+                         WindowSystemType::LibRetro, WindowSystemType::Drm}) {
+        other.surface = surface;
+        CHECK_FALSE(SupportsDevice(other));
+    }
+    other = duo;
+    ++other.mesa;
+    for (u32 chip : {0x06050001u, 0x07030001u, 0x43050a01u, 0x44050001u}) {
+        other.chip = chip;
+        CHECK(SupportsDevice(other));
+    }
+    for (auto missing :
+         {&Device::turnip, &Device::copy_commands2, &Device::rotated_copy}) {
+        other = duo;
+        other.*missing = false;
+        CHECK_FALSE(SupportsDevice(other));
+    }
+    for (u32 chip : {0u, 0x05030000u, 0x06010500u, 0x06010600u, 0x06010801u,
+                     0x06010900u, 0x06030000u, 0x45000000u}) {
+        other = duo;
+        other.chip = chip;
+        CHECK_FALSE(SupportsDevice(other));
+    }
+    other = duo;
+    --other.mesa;
+    CHECK_FALSE(SupportsDevice(other));
+    other = duo;
+    other.vendor = 0x10de;
+    CHECK_FALSE(SupportsDevice(other));
+}
+
+TEST_CASE("A shared output requires nonoverlapping screens", "[turnip_output]") {
+    using namespace Vulkan::TurnipOutput;
+    constexpr Rect top{0, 0, 1200, 720};
+    constexpr Rect bottom{120, 720, 1080, 1440};
+    constexpr Extent extent{1200, 1440};
+    CHECK(MatchesFrame(extent, 0, extent));
+    CHECK(MatchesFrame(extent, 270, {1440, 1200}));
+    CHECK_FALSE(MatchesFrame(extent, 90, extent));
+    CHECK_FALSE(MatchesFrame(extent, 180, {600, 720}));
+    CHECK(Disjoint(top, bottom));
+    CHECK(Disjoint(bottom, top));
+    CHECK(Disjoint(top, {1200, 0, 2160, 720}));
+    CHECK_FALSE(Disjoint(top, {120, 719, 1080, 1440}));
+    CHECK_FALSE(Disjoint(top, {10, 10, 50, 50}));
+    CHECK_FALSE(Disjoint(top, top));
+    for (u32 angle = 0; angle < 360; angle += 90) {
+        for (bool landscape : {false, true}) {
+            for (bool flipped : {false, true}) {
+                const auto a = Transform(top, extent, angle, false, false, landscape, flipped);
+                const auto b = Transform(bottom, extent, angle, true, true, landscape, flipped);
+                REQUIRE(a);
+                REQUIRE(b);
+                CHECK(Disjoint(a->dst, b->dst));
+                CHECK(a->rotation == b->rotation);
+                const u32 base = landscape ? (flipped ? 90 : 270) : (flipped ? 0 : 180);
+                CHECK(a->rotation == (angle + base) % 360);
+                const auto mirror = Transform(top, extent, angle, true, false, landscape, flipped);
+                CHECK(mirror.has_value() == (a->rotation % 180 == 0));
+            }
+        }
+    }
+}
+
+TEST_CASE("Turnip output keeps one screen per Wayland window", "[turnip_output]") {
+    using namespace Vulkan::TurnipOutput;
+    CHECK_FALSE(SupportsLayout(false, false, true, false));
+    CHECK(SupportsLayout(true, false, true, false));
+    CHECK(SupportsLayout(false, true, true, false));
+    if constexpr (MaxScreens == 1) {
+        CHECK_FALSE(SupportsLayout(true, true, true, false));
+        CHECK_FALSE(SupportsLayout(true, false, false, false));
+        CHECK_FALSE(SupportsLayout(true, false, true, true));
+    } else {
+        CHECK(MaxScreens == 2);
+        CHECK(SupportsLayout(true, true, true, false));
+        CHECK(SupportsLayout(true, false, false, true));
+    }
+}
+
+TEST_CASE("A blit requires an exact texel boundary", "[turnip_output]") {
+    using Vulkan::TurnipOutput::Texel;
+    CHECK(Texel(0.f, 384) == 0);
+    CHECK(Texel(1.f, 384) == 384);
+    CHECK(Texel(24.f / 624, 624) == 24);
+    CHECK_FALSE(Texel(.5f, 3));
+    CHECK_FALSE(Texel(1.01f, 384));
+    CHECK_FALSE(Texel(-.01f, 384));
+    CHECK_FALSE(Texel(0.f, 0));
+    CHECK_FALSE(Texel(std::numeric_limits<float>::quiet_NaN(), 384));
+    CHECK_FALSE(Texel(std::numeric_limits<float>::infinity(), 384));
+}
+
+TEST_CASE("Turnip output composes panel and landscape transforms", "[turnip_output]") {
+    using namespace Vulkan::TurnipOutput;
+    const auto main = Transform({60, 0, 1860, 1080}, {1920, 1080}, 270, false, false);
+    REQUIRE(main);
+    CHECK(main->rotation == 180);
+    CHECK(main->dst.top == 60);
+    CHECK(main->dst.bottom == 1860);
+    CHECK(main->dst.left == 0);
+    CHECK(main->dst.right == 1080);
+    constexpr Rect rect{1, 2, 7, 5};
+    constexpr Extent extent{10, 6};
+    CHECK_FALSE(Transform(rect, extent, 45, false, false));
+    CHECK_FALSE(Transform({0, 0, 11, 1}, extent, 0, false, false));
+    CHECK_FALSE(Transform({0, 0, 1, 0}, extent, 0, false, false));
+    for (u32 angle = 0; angle < 360; angle += 90) {
+        for (u32 flip = 0; flip < 4; ++flip) {
+            const auto plan = Transform(rect, extent, angle, flip & 1, flip & 2);
+            const bool transpose = angle % 180 == 0 && (flip == 1 || flip == 2);
+            REQUIRE(plan.has_value() == !transpose);
+            if (!plan) {
+                continue;
+            }
+            CHECK(plan->rotation == (270 + angle) % 360);
+            for (u32 y = 0; y < extent.height; ++y) {
+                for (u32 x = 0; x < extent.width; ++x) {
+                    u32 u = x, v = y;
+                    auto dst = extent;
+                    for (u32 turn = 0; turn < angle; turn += 90) {
+                        const auto old_x = u;
+                        u = dst.height - 1 - v;
+                        v = old_x;
+                        std::swap(dst.width, dst.height);
+                    }
+                    CHECK(plan->extent.width == dst.width);
+                    CHECK(plan->extent.height == dst.height);
+                    const auto inside = [](Rect r, u32 i, u32 j) {
+                        return i >= r.left && i < r.right && j >= r.top && j < r.bottom;
+                    };
+                    CHECK(inside(plan->dst, u, v) == inside(rect, x, y));
+                }
+            }
+        }
+    }
 }
 
 } // namespace

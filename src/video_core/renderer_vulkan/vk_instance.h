@@ -240,6 +240,27 @@ public:
         return fragment_shader_barycentric;
     }
 
+    /// The device enabled the extensions needed for rotated presentation blits.
+    bool SupportsRotatedOutput() const {
+        return rotated_output;
+    }
+
+    bool SupportsOutputSource(vk::Format format, bool linear) const {
+        vk::FormatFeatureFlags flags;
+        switch (format) {
+        case vk::Format::eR8G8B8A8Unorm:
+            flags = rgba_output_features;
+            break;
+        case vk::Format::eB8G8R8A8Unorm:
+            flags = bgra_output_features;
+            break;
+        default:
+            return false;
+        }
+        return (flags & vk::FormatFeatureFlagBits::eBlitSrc) &&
+               (!linear || (flags & vk::FormatFeatureFlagBits::eSampledImageFilterLinear));
+    }
+
     /// Returns the vendor ID of the physical device
     u32 GetVendorID() const {
         return properties.vendorID;
@@ -398,7 +419,7 @@ protected:
     void CreateAttribTable();
 
     /// Creates the logical device opportunistically enabling extensions
-    bool CreateDevice();
+    bool CreateDevice(Frontend::WindowSystemType surface);
 
     /// Creates the VMA allocator handle
     void CreateAllocator();
@@ -455,6 +476,9 @@ protected:
     bool fragment_shader_barycentric{};
     bool shader_stencil_export{};
     bool external_memory_host{};
+    bool rotated_output{};
+    vk::FormatFeatureFlags rgba_output_features{};
+    vk::FormatFeatureFlags bgra_output_features{};
     bool shared_vram{};
     bool dma_buf{};
     /// Profiling builds: the value of debug.azahar.vk_without, see CreateDevice

@@ -65,6 +65,8 @@ struct Frame {
     u32 rotation{};
     /// This swapchain image uses an explicit acquire barrier before the render pass.
     bool explicit_acquire{};
+    vk::RenderPass overlay_pass{};
+    bool blitted{}; // render worker only, set after late binding
 
     // Of one that stands for an image of the swapchain not yet at hand
     // (PresentWindow::GetRenderFrame):
@@ -240,6 +242,7 @@ private:
     vk::RenderPass present_renderpass_uncleared;
     vk::RenderPass direct_renderpass;
     vk::RenderPass direct_renderpass_uncleared;
+    vk::RenderPass overlay_pass{};
     std::vector<Frame> swap_chain;
     std::queue<Frame*> free_queue;
     std::queue<Frame*> present_queue;

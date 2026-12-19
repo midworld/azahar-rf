@@ -472,6 +472,8 @@ void Swapchain::SetSurfaceProperties() {
              vk::to_string(capabilities.currentTransform), extent.width, extent.height,
              pre_rotation);
 
+    transfer_dst =
+        static_cast<bool>(capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eTransferDst);
     // Opaque is not supported everywhere.
     composite_alpha = vk::CompositeAlphaFlagBitsKHR::eOpaque;
     if (!(capabilities.supportedCompositeAlpha & vk::CompositeAlphaFlagBitsKHR::eOpaque)) {

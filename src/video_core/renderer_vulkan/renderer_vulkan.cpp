@@ -589,6 +589,9 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
 
     renderpass_cache.EndRendering();
     scheduler.Record([this, layout, frame, present_set,
+#ifdef RF_TURNIP_OUTPUT
+                      blit = clear ? std::nullopt : PlanOutputBlit(*frame, layout, linear),
+#endif
                       renderpass = clear ? frame->renderpass : frame->renderpass_uncleared,
                       parts = std::move(parts_to_clear),
                       index = current_pipeline](vk::CommandBuffer cmdbuf) {
@@ -597,8 +600,28 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
             // (PresentWindow::GetRenderFrame): nothing is drawn, see drawn_frame
             return;
         }
+#ifdef HAVE_LIBRETRO
+        const auto& target = *frame;
+#else
+        const auto& target = frame->bound ? *frame->bound : *frame;
+#endif
+        const bool resized = target.width != frame->width || target.height != frame->height;
+        auto pass = resized ? target.renderpass : renderpass;
+        draw_meter.Begin(cmdbuf);
 #ifndef HAVE_LIBRETRO
-        if (frame->explicit_acquire) {
+#ifdef RF_TURNIP_OUTPUT
+        frame->blitted = !resized && blit && blit->TryRecord(cmdbuf, target);
+        if (frame->blitted) {
+#if defined(__ANDROID__)
+            if (++blitted_frames == 1 || (blitted_frames % 300) == 0) {
+                LOG_INFO(Render_Vulkan, "Turnip direct blit: {} frames, {} screens, {}x{}",
+                         blitted_frames, blit->count, target.width, target.height);
+            }
+#endif
+            pass = target.overlay_pass;
+        }
+#endif
+        if (frame->explicit_acquire && !frame->blitted) {
             const vk::ImageMemoryBarrier barrier{
                 .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
                                  vk::AccessFlagBits::eColorAttachmentWrite,
@@ -614,15 +637,6 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
                                    barrier);
         }
 #endif
-        // If X11 invalidated an unbound frame, draw into the new image at full size.
-        // Old partial-clear rectangles are not valid for a different framebuffer.
-#ifdef HAVE_LIBRETRO
-        const auto& target = *frame;
-#else
-        const auto& target = frame->bound ? *frame->bound : *frame;
-#endif
-        const bool resized = target.width != frame->width || target.height != frame->height;
-        draw_meter.Begin(cmdbuf);
         // (the frame is as large as the layout, or the layout lying on its side)
         const vk::Viewport viewport = {
             .x = 0.0f,
@@ -644,7 +658,7 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
         const vk::ClearValue clear{.color = clear_color};
         const vk::PipelineLayout layout{*present_pipeline_layout};
         const vk::RenderPassBeginInfo renderpass_begin_info = {
-            .renderPass = resized ? target.renderpass : renderpass,
+            .renderPass = pass,
             .framebuffer = frame->framebuffer,
             .renderArea =
                 vk::Rect2D{
@@ -1443,22 +1457,7 @@ void RendererVulkan::LoadCustomShaders() {
     }
 }
 
-u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float height) {
-    const ScreenInfo& screen_info = screen_infos[screen_id];
-    // (The screens lie on their side in memory: left and right are along the image's height)
-    const auto& texcoords = screen_info.texcoords;
-    const Common::Vec4f area =
-        Common::MakeVec(std::min(texcoords.top, texcoords.bottom),
-                        std::min(texcoords.left, texcoords.right),
-                        std::max(texcoords.top, texcoords.bottom),
-                        std::max(texcoords.left, texcoords.right));
-    draw_info.screen_area = area;
-    const float image_width = static_cast<float>(std::max(screen_info.image_width, 1u));
-    const float image_height = static_cast<float>(std::max(screen_info.image_height, 1u));
-    draw_info.image_size =
-        Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
-    draw_info.edge_sharpness =
-        static_cast<float>(Settings::values.screen_upscaling_sharpness.GetValue()) / 100.0f;
+u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float height) const {
     if (Supersamples(screen_id, width, height)) {
         return AREA_PIPELINE;
     }
@@ -1469,9 +1468,12 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
         (screen_id == 2 && !Settings::values.screen_upscaling_bottom.GetValue())) {
         return current_pipeline;
     }
-    // Only for a picture that is made larger: at its size, or smaller, there is nothing to add
-    const float pixels_across = (area.z - area.x) * image_width;
-    const float pixels_along = (area.w - area.y) * image_height;
+    const ScreenInfo& screen_info = screen_infos[screen_id];
+    const auto& texcoords = screen_info.texcoords;
+    const float pixels_across = std::abs(texcoords.bottom - texcoords.top) *
+                                static_cast<float>(std::max(screen_info.image_width, 1u));
+    const float pixels_along = std::abs(texcoords.right - texcoords.left) *
+                               static_cast<float>(std::max(screen_info.image_height, 1u));
     const bool enlarged = width * output_scale > pixels_across * 1.02f ||
                           height * output_scale > pixels_along * 1.02f;
     if (!enlarged) {
@@ -1524,6 +1526,10 @@ void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, 
                          orientation == Layout::DisplayOrientation::PortraitFlipped;
 
     std::array<ScreenRectVertex, 4> vertices;
+    const float image_width = static_cast<float>(std::max(screen_info.image_width, 1u));
+    const float image_height = static_cast<float>(std::max(screen_info.image_height, 1u));
+    draw_info.image_size =
+        Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
     u32 pipeline = current_pipeline;
     if (screen_info.upright) {
         // A shader preset's picture, already the way the screen is shown and at its size
@@ -1535,11 +1541,13 @@ void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, 
         }};
         // (All of its image, for the shader's keeping to the screen's part of it)
         draw_info.screen_area = Common::MakeVec(0.f, 0.f, 1.f, 1.f);
-        const float image_width = static_cast<float>(std::max(screen_info.image_width, 1u));
-        const float image_height = static_cast<float>(std::max(screen_info.image_height, 1u));
-        draw_info.image_size =
-            Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
     } else {
+        // The screen lies on its side in the source image.
+        draw_info.screen_area = Common::MakeVec(
+            std::min(texcoords.top, texcoords.bottom), std::min(texcoords.left, texcoords.right),
+            std::max(texcoords.top, texcoords.bottom), std::max(texcoords.left, texcoords.right));
+        draw_info.edge_sharpness =
+            static_cast<float>(Settings::values.screen_upscaling_sharpness.GetValue()) / 100.0f;
         pipeline = ChoosePresentPipeline(screen_id, upright ? w : h, upright ? h : w);
         vertices = ScreenVertices(texcoords, x, y, w, h, orientation);
         if (upright) {
@@ -1572,6 +1580,11 @@ void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, 
         if (!frame->framebuffer) {
             return;
         }
+#ifdef RF_TURNIP_OUTPUT
+        if (frame->blitted) {
+            return;
+        }
+#endif
         const u32 first_vertex = static_cast<u32>(offset) / sizeof(ScreenRectVertex);
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
         cmdbuf.pushConstants(*present_pipeline_layout,

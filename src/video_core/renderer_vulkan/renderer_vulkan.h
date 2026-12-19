@@ -18,6 +18,9 @@
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_present_window.h"
 #endif
+#ifdef RF_TURNIP_OUTPUT
+#include "video_core/renderer_vulkan/vk_output_blit.h"
+#endif
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_render_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -67,6 +70,8 @@ struct ScreenInfo {
     /// Whether the image is already the way the screen is shown, at the size it is shown at (a
     /// shader preset's)
     bool upright{};
+    /// Screen-space UVs map to the raw image at exactly image_width x image_height.
+    bool blit_source{};
 };
 
 struct PresentUniformData {
@@ -191,9 +196,14 @@ private:
 
     void DrawTopScreen(const Layout::FramebufferLayout& layout,
                        const Common::Rectangle<u32>& top_screen);
-    /// The pipeline a screen is drawn with that is shown `width` pixels along its 240 and `height`
-    /// along its length, with what that one wants to know
-    u32 ChoosePresentPipeline(u32 screen_id, float width, float height);
+#ifdef RF_TURNIP_OUTPUT
+    std::optional<OutputBlit> PlanOutputBlit(const Frame& frame,
+                                              const Layout::FramebufferLayout& layout,
+                                              bool linear) const;
+#endif
+    /// Select the pipeline without changing the uniforms of the pending draw.
+    /// Width follows the screen's 240-pixel axis and height follows its length.
+    u32 ChoosePresentPipeline(u32 screen_id, float width, float height) const;
     /// Whether a screen drawn `width` by `height` pixels of the layout (either way round) is shown
     /// smaller than the part of its image that is the screen, and is to be averaged for it
     bool Supersamples(u32 screen_id, float width, float height) const;
@@ -257,6 +267,10 @@ private:
     RasterizerVulkan::LightingLookups report_lookups{};
     RasterizerVulkan::FragmentShaderChanges report_fs_changes{};
     GpuSpanMeter draw_meter;
+#if defined(__ANDROID__) && defined(RF_TURNIP_OUTPUT)
+    // Updated only when recording a successful transfer on the command worker.
+    u64 blitted_frames{};
+#endif
     std::vector<GpuPassMeter::Sum> reported_passes;
     std::chrono::nanoseconds reported_busy{};
     std::array<GpuSpanMeter::Sum, GpuSpanMeter::KINDS> reported_draws{};

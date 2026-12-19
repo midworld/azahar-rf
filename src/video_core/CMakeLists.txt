@@ -334,6 +334,16 @@ if (ENABLE_VULKAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT AND NOT E
     endif()
 endif()
 
+if (ENABLE_VULKAN AND NOT ENABLE_LIBRETRO AND
+    (ANDROID OR TARGET PkgConfig::RF_WL))
+    target_compile_definitions(video_core PUBLIC RF_TURNIP_OUTPUT)
+    target_sources(video_core PRIVATE
+        renderer_vulkan/vk_output_blit.cpp
+        renderer_vulkan/vk_output_blit.h
+        renderer_vulkan/vk_turnip_output.h
+    )
+endif()
+
 if (BUILD_PARALLEL_GS)
     target_sources(video_core PRIVATE pica/parallel_geometry.cpp pica/parallel_geometry.h)
     target_compile_definitions(video_core PRIVATE ENABLE_PARALLEL_GS)

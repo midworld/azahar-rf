@@ -2,6 +2,7 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <span>
@@ -20,6 +21,7 @@
 #include "video_core/renderer_vulkan/vk_image_memory.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+#include "video_core/renderer_vulkan/vk_turnip_output.h"
 
 #include <vk_mem_alloc.h>
 
@@ -171,7 +173,7 @@ Instance::Instance(Frontend::EmuWindow& window, u32 physical_device_index, bool 
             VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion)));
     }
 
-    CreateDevice();
+    CreateDevice(window.GetWindowInfo().type);
 #if defined(__ANDROID__)
     // Keep the existing mobile default for tile-based GPUs.
     allow_fixed_gs = false;
@@ -443,7 +445,7 @@ void Instance::CreateAttribTable() {
     }
 }
 
-bool Instance::CreateDevice() {
+bool Instance::CreateDevice([[maybe_unused]] Frontend::WindowSystemType surface) {
     const vk::StructureChain feature_chain = physical_device.getFeatures2<
         vk::PhysicalDeviceFeatures2, vk::PhysicalDevicePortabilitySubsetFeaturesKHR,
         vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT,
@@ -492,14 +494,14 @@ bool Instance::CreateDevice() {
         return false;
     }
 
-    boost::container::static_vector<const char*, 27> enabled_extensions;
+    boost::container::static_vector<const char*, 29> enabled_extensions;
+    const auto available = [&](std::string_view name) {
+        return std::find(available_extensions.begin(), available_extensions.end(), name) !=
+               available_extensions.end();
+    };
     const auto add_extension = [&](std::string_view extension, bool blacklist = false,
                                    std::string_view reason = "") -> bool {
-        const auto result =
-            std::find_if(available_extensions.begin(), available_extensions.end(),
-                         [&](const std::string& name) { return name == extension; });
-
-        if (result != available_extensions.end() && !blacklist) {
+        if (!blacklist && available(extension)) {
             LOG_INFO(Render_Vulkan, "Enabling extension: {}", extension);
             enabled_extensions.push_back(extension.data());
             return true;
@@ -540,6 +542,27 @@ bool Instance::CreateDevice() {
     vk_without = without;
 
     add_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+#ifdef RF_TURNIP_OUTPUT
+    // Opt in as a pair. Even on Vulkan 1.3 we call the KHR entry point.
+    rotated_output = TurnipOutput::SupportsDevice({
+        .surface = surface,
+        .turnip = is_turnip,
+        .vendor = properties.vendorID,
+        .chip = properties.deviceID,
+        .mesa = properties.driverVersion,
+        .copy_commands2 = available(VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME),
+        .rotated_copy = available(VK_QCOM_ROTATED_COPY_COMMANDS_EXTENSION_NAME),
+    });
+    if (rotated_output) {
+        add_extension(VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME);
+        add_extension(VK_QCOM_ROTATED_COPY_COMMANDS_EXTENSION_NAME);
+        const auto features_for = [&](vk::Format format) {
+            return physical_device.getFormatProperties(format).optimalTilingFeatures;
+        };
+        rgba_output_features = features_for(vk::Format::eR8G8B8A8Unorm);
+        bgra_output_features = features_for(vk::Format::eB8G8R8A8Unorm);
+    }
+#endif
     image_format_list = add_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
     separate_stencil_usage = add_extension(VK_EXT_SEPARATE_STENCIL_USAGE_EXTENSION_NAME);
     display_timing = add_extension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
@@ -655,6 +678,10 @@ bool Instance::CreateDevice() {
                         DepthCoverage::SupportsDevice(properties.deviceID, properties.driverVersion,
                                                       OwnDriverVersion());
 #endif
+    if (is_turnip) {
+        LOG_INFO(Render_Vulkan, "Turnip output blits supported: {}, selective depth supported: {}",
+                 rotated_output, precise_occlusion);
+    }
     vk::StructureChain device_chain = {
         vk::DeviceCreateInfo{
             .queueCreateInfoCount = 1u,

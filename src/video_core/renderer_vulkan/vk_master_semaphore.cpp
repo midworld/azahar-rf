@@ -143,8 +143,10 @@ void MasterSemaphoreFence::SubmitWork(vk::CommandBuffer cmdbuf, vk::Semaphore wa
     const u32 num_signal_semaphores = signal ? 1U : 0U;
     const u32 num_wait_semaphores = wait ? 1U : 0U;
 
-    static constexpr std::array<vk::PipelineStageFlags, 1> wait_stage_masks = {
-        vk::PipelineStageFlagBits::eColorAttachmentOutput,
+    const std::array<vk::PipelineStageFlags, 1> wait_stage_masks = {
+        vk::PipelineStageFlagBits::eColorAttachmentOutput |
+            (instance.SupportsRotatedOutput() ? vk::PipelineStageFlagBits::eTransfer
+                                              : vk::PipelineStageFlags{}),
     };
 
     const vk::SubmitInfo submit_info = {
