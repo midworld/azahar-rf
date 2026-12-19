@@ -258,7 +258,7 @@ bool RasterizerVulkan::MakeDepthFirst(HeldDraw& draw) {
     const u32 variants = Common::TraceMarkers::Experiments5();
     const PipelineCache::ChosenShader shader = pipeline_cache.ChosenFor(ProgramType::FS);
     if ((variants & Common::TraceMarkers::DepthFirstOwnShader) == 0) {
-        pipeline_cache.UseFragmentShader(regs, user_config, true, depth_first->host_scissor, true,
+        pipeline_cache.UseFragmentShader(Pica::Shader::FSConfig{regs}, user_config, true, depth_first->host_scissor, true,
                                          0);
     }
     PipelineInfo first = draw.info;

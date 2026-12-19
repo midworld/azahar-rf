@@ -16,6 +16,8 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_shader_timing.h"
 
+#include "video_core/renderer_vulkan/vk_tev_usage.h"
+
 namespace Vulkan {
 
 using Pica::Shader::Generator::ProgramType;
@@ -98,6 +100,7 @@ RasterizerVulkan::StandInEntry* RasterizerVulkan::StandInEntryOfDraw(u32 rate) {
     if (is_new) {
         // The configuration the draw's own shader is made of (ShaderDiskCache::UseFragmentShader)
         Pica::Shader::FSConfig fs{regs};
+        TevUsage::Prepare(fs, regs);
         fs.lighting.FoldFlatTables(static_cast<u32>(stand_in_draw.flat_tables),
                                    static_cast<u32>(stand_in_draw.flat_tables >> 32));
         fs.framebuffer.depth_from_viewport.Assign(stand_in_draw.depth_from_viewport);

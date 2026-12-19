@@ -44,7 +44,7 @@ public:
         const Pica::RegsInternal& regs, Pica::ShaderSetup& setup, const VertexLayout& layout,
         bool wide_top_screen, bool in_background, bool& pending);
     std::optional<std::pair<u64, Shader* const>> UseFragmentShader(
-        const Pica::RegsInternal& regs, const Pica::Shader::UserConfig& user,
+        const Pica::Shader::FSConfig& prepared, const Pica::Shader::UserConfig& user,
         bool depth_from_viewport, bool host_scissor, bool color_unused, u32 rows_from_top,
         u32 flat_zero = 0, u32 flat_one = 0, u32 own_pixel = 0);
     std::optional<std::pair<u64, Shader* const>> UseFixedGeometryShader(

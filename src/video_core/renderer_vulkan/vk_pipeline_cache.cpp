@@ -1097,13 +1097,13 @@ void PipelineCache::UseTrivialGeometryShader() {
     shader_hashes[ProgramType::GS] = 0;
 }
 
-void PipelineCache::UseFragmentShader(const Pica::RegsInternal& regs,
+void PipelineCache::UseFragmentShader(const Pica::Shader::FSConfig& prepared,
                                       const Pica::Shader::UserConfig& user,
                                       bool depth_from_viewport, bool host_scissor,
                                       bool color_unused, u32 rows_from_top, u32 flat_zero,
                                       u32 flat_one, u32 own_pixel) {
 
-    auto res = curr_disk_cache->UseFragmentShader(regs, user, depth_from_viewport, host_scissor,
+    auto res = curr_disk_cache->UseFragmentShader(prepared, user, depth_from_viewport, host_scissor,
                                                   color_unused, rows_from_top, flat_zero, flat_one,
                                                   own_pixel);
 

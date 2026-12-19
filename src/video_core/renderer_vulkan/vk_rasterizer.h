@@ -132,7 +132,7 @@ private:
     /// own_pixel_units: the units that take the colour target at the pixel each fragment is
     /// written to, for which the shader reads the framebuffer (the framebuffer is one for that
     /// then): nothing is bound for them, and the target stays in its image.
-    void SyncTextureUnits(const Framebuffer* framebuffer, const Common::Rectangle<u32>& draw_rect,
+    void SyncTextureUnits(u32 sampled_units, const Framebuffer* framebuffer, const Common::Rectangle<u32>& draw_rect,
                           bool overwrites_color, u32 own_pixel_units,
                           const VideoCore::DrawTexelBounds* texel_bounds);
 

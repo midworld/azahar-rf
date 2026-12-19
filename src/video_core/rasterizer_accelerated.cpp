@@ -186,7 +186,7 @@ const std::array<u64, 12>& ShapingRegisterBits() {
         leave_out(0x0E6, 0x0EF); // Fog table
         for (u32 light = 0; light < 8; light++) {
             const u32 base = 0x140 + 0x10 * light;
-            leave_out(base + 0x0, base + 0x7); // Colours, position, spot direction
+            leave_out(base + 0x4, base + 0x7); // Position and spot direction
             leave_out(base + 0xA, base + 0xB); // Attenuation
         }
         leave_out(0x1C0, 0x1C0); // Global ambient
@@ -218,6 +218,14 @@ constexpr u64 MixRegister(u32 id, u32 value) {
     return x;
 }
 
+constexpr u32 TevColorKey(u32 raw, bool specular) {
+    if (!specular) {
+        return (raw & 0x3fffffff) != 0;
+    }
+    return ((raw >> 20 & 1023) != 0) | (((raw >> 10 & 1023) != 0) << 1) |
+           (((raw & 1023) != 0) << 2);
+}
+
 } // Anonymous namespace
 
 void RasterizerAccelerated::FoldWrittenRegisters() {
@@ -227,7 +235,12 @@ void RasterizerAccelerated::FoldWrittenRegisters() {
         while (written != 0) {
             const u32 id = static_cast<u32>(word * 64 + std::countr_zero(written));
             written &= written - 1;
-            const u32 value = regs.reg_array[id];
+            u32 value = regs.reg_array[id];
+            // Only zero/nonzero influences shader choice. The full colours
+            // still go into the per-draw uniforms, even on a site hit.
+            if (id >= 0x140 && id < 0x1c0 && (id & 15) < 4) {
+                value = TevColorKey(value, (id & 15) < 2);
+            }
             if (value != hashed_registers[id]) {
                 shaping_hash ^= MixRegister(id, hashed_registers[id]) ^ MixRegister(id, value);
                 hashed_registers[id] = value;

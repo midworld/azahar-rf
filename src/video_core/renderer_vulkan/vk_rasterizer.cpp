@@ -33,6 +33,8 @@
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/texture/texture_decode.h"
 
+#include "video_core/renderer_vulkan/vk_tev_usage.h"
+
 namespace Vulkan {
 
 namespace {
@@ -1529,7 +1531,18 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
     // Sync and bind the texture surfaces
     bool overwrites_color = hints.overwrites_color && write_color_fb && !shadow_rendering;
     const bool overwrites_depth = hints.overwrites_depth && write_depth_fb && !shadow_rendering;
-    SyncTextureUnits(framebuffer, draw_rect, overwrites_color, own_pixel_units, hints.texel_bounds);
+    // Both texture setup and shader selection consume the same reverse walk.
+    // Only the texture mask is needed on a shader cache hit.
+    std::optional<Pica::Shader::FSConfig> prepared;
+    const auto prepare = [&] {
+        return TevUsage::Prepare(prepared.emplace(regs), regs);
+    };
+    const u32 sampled_units = site_matches && site->has_fs ? site->fs_units : prepare();
+    // Leave feedback and unusual unit 0 formats on the existing binding path.
+    const bool special = shadow_rendering ||
+        regs.texturing.texture0.type != Pica::TexturingRegs::TextureConfig::TextureType::Texture2D;
+    SyncTextureUnits(special ? 7 : sampled_units | own_pixel_units, framebuffer, draw_rect,
+                     overwrites_color, own_pixel_units, hints.texel_bounds);
     framebuffer = fb_helper.Refresh();
     draw_framebuffer = framebuffer;
     if (own_pixel != 0) {
@@ -1589,7 +1602,10 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         site->fs_flat_tables == flat_tables) {
         pipeline_cache.RestoreShader(ProgramType::FS, site->fs);
     } else {
-        pipeline_cache.UseFragmentShader(regs, user_config, depth_range.has_value(), host_scissor,
+        if (!prepared) {
+            prepare();
+        }
+        pipeline_cache.UseFragmentShader(*prepared, user_config, depth_range.has_value(), host_scissor,
                                          color_unused, rows_from_top,
                                          static_cast<u32>(flat_tables),
                                          static_cast<u32>(flat_tables >> 32), own_pixel);
@@ -1602,6 +1618,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
             site->fs_rows_from_top = static_cast<u8>(rows_from_top);
             site->fs_own_pixel = static_cast<u8>(own_pixel);
             site->fs_flat_tables = flat_tables;
+            site->fs_units = static_cast<u8>(sampled_units);
         }
     }
     pipeline_info.dynamic_info.depth_min = depth_range ? depth_range->min_depth : 0.f;
@@ -1885,7 +1902,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
     return succeeded;
 }
 
-void RasterizerVulkan::SyncTextureUnits(const Framebuffer* framebuffer,
+void RasterizerVulkan::SyncTextureUnits(u32 sampled_units, const Framebuffer* framebuffer,
                                         const Common::Rectangle<u32>& draw_rect,
                                         bool overwrites_color, u32 own_pixel_units,
                                         const VideoCore::DrawTexelBounds* texel_bounds) {
@@ -1942,7 +1959,7 @@ void RasterizerVulkan::SyncTextureUnits(const Framebuffer* framebuffer,
         // a fresh cache has not made yet, and what its slot held went to the driver as one,
         // right after a save state was loaded: Fire Emblem Awakening, which leaves a cube in
         // a unit it switches off.)
-        if (!texture.enabled) {
+        if (!texture.enabled || !(sampled_units & (1u << texture_index))) {
             const Sampler& null_sampler = res_cache.GetSampler(VideoCore::NULL_SAMPLER_ID);
             switch (texture.config.type.Value()) {
             case TextureType::TextureCube:

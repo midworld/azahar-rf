@@ -467,11 +467,11 @@ std::vector<u32> RelaxPrecision(const std::vector<u32>& spirv) {
 #endif
 
 std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFragmentShader(
-    const Pica::RegsInternal& regs, const Pica::Shader::UserConfig& user, bool depth_from_viewport,
+    const Pica::Shader::FSConfig& prepared, const Pica::Shader::UserConfig& user, bool depth_from_viewport,
     bool host_scissor, bool color_unused, u32 rows_from_top, u32 flat_zero, u32 flat_one,
     u32 own_pixel) {
 
-    FSConfig fs_config{regs};
+    FSConfig fs_config = prepared;
     // Lighting tables that hold 0 or 1 throughout are known only from the tables themselves
     fs_config.lighting.FoldFlatTables(flat_zero, flat_one);
     fs_config.framebuffer.depth_from_viewport.Assign(depth_from_viewport);
