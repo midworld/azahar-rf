@@ -145,7 +145,7 @@ void Module::LoadInputDevices() {
     }
 }
 
-void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
+void Module::SamplePad() {
     SharedMem* mem = reinterpret_cast<SharedMem*>(shared_mem->GetPointer());
 
     if (is_device_reload_pending.exchange(false))
@@ -343,9 +343,14 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
     mem->pad.sliderstate_3d = (Settings::values.factor_3d.GetValue() / 100.0f);
     system.Kernel().GetSharedPageHandler().Set3DSlider(Settings::values.factor_3d.GetValue() /
                                                        100.0f);
+}
 
-    // Reschedule recurrent event
-    system.CoreTiming().ScheduleEvent(pad_update_ticks - cycles_late, pad_update_event);
+void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
+    const auto decision = PadSchedule::OnTimer(pad_update_ticks, user_data, cycles_late);
+    if (decision.sample) {
+        SamplePad();
+    }
+    system.CoreTiming().ScheduleEvent(decision.next_ticks, pad_update_event);
 }
 
 void Module::RestartPadUpdates() {
@@ -355,7 +360,8 @@ void Module::RestartPadUpdates() {
         play_mode == Core::Movie::PlayMode::Playing) {
         return;
     }
-    system.CoreTiming().UnscheduleEvent(pad_update_event, 0);
+    // Cancel both periodic and legacy checkpoint events before the VBlank sample.
+    system.CoreTiming().RemoveEvent(pad_update_event);
     UpdatePadCallback(0, 0);
 }
 

@@ -330,6 +330,7 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
     hle/service/gsp/gsp_lcd.cpp
     hle/service/gsp/gsp_lcd.h
     hle/service/hid/hid.cpp
+    hle/service/hid/pad_schedule.h
     hle/service/hid/hid.h
     hle/service/hid/hid_spvr.cpp
     hle/service/hid/hid_spvr.h

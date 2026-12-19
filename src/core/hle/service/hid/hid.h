@@ -19,6 +19,7 @@
 #include "core/core_timing.h"
 #include "core/frontend/controller_swap.h"
 #include "core/frontend/input.h"
+#include "core/hle/service/hid/pad_schedule.h"
 #include "core/hle/service/service.h"
 #include "network/artic_base/artic_base_client.h"
 
@@ -360,12 +361,13 @@ public:
     InputOverride GetInputOverride() const;
 
     // Updating period for each HID device. These empirical values are measured from a 11.2 3DS.
-    static constexpr u64 pad_update_ticks = BASE_CLOCK_RATE_ARM11 / 234;
+    static constexpr u64 pad_update_ticks = BASE_CLOCK_RATE_ARM11 / PadSchedule::frequency;
     static constexpr u64 accelerometer_update_ticks = BASE_CLOCK_RATE_ARM11 / 104;
     static constexpr u64 gyroscope_update_ticks = BASE_CLOCK_RATE_ARM11 / 101;
 
 private:
     void LoadInputDevices();
+    void SamplePad();
     void UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late);
     void UpdateAccelerometerCallback(std::uintptr_t user_data, s64 cycles_late);
     void UpdateGyroscopeCallback(std::uintptr_t user_data, s64 cycles_late);

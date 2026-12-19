@@ -11,6 +11,7 @@ add_executable(tests
     core/memory/gpu_guard.cpp
     core/memory/memory.cpp
     core/memory/vm_manager.cpp
+    core/pad_schedule.cpp
     core/perf_stats.cpp
     precompiled_headers.h
     audio_core/hle/hle.cpp
