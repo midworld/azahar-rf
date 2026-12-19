@@ -19,6 +19,24 @@ namespace Pica {
 /// register write. The rasterizer must preserve clip XYW (a viewport flip is harmless).
 class TriangleClip {
 public:
+    bool HasTriangle() const {
+        return !first;
+    }
+
+    /// A worker skips the first-triangle exception. Its output is admissible only if
+    /// the real prefix did emit a triangle. Empty chunks leave the prefix intact.
+    static TriangleClip Continuation() {
+        TriangleClip result{};
+        result.first = false;
+        return result;
+    }
+
+    void Append(const TriangleClip& suffix, bool any_visible) {
+        if (any_visible || suffix.restore) {
+            *this = suffix;
+        }
+    }
+
     static bool CanUse(const RasterizerRegs& regs, u32 mask, const PrimitiveAssembler& assembler) {
         if (!assembler.IsEmpty() || assembler.HasWinding() ||
             assembler.GetTopology() != PipelineRegs::TriangleTopology::Shader ||

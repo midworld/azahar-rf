@@ -39,6 +39,9 @@
 #ifdef ENABLE_PICA_GS_CLIP
 #include "video_core/pica/triangle_clip.h"
 #endif
+#ifdef ENABLE_PARALLEL_GS
+#include "video_core/pica/parallel_geometry.h"
+#endif
 #include "video_core/pica/vertex_loader.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/shader/debug_data.h"
@@ -1854,6 +1857,13 @@ void PicaCore::LoadVertices(bool is_indexed) {
             clip.Finish(raster, primitive_assembler);
         }
     });
+#ifdef ENABLE_PARALLEL_GS
+    if (clip_batch && TryParallelGeometry(regs.internal, loader, index_address_8,
+                                          input_default_attributes, *engine, vs_setup, gs_setup,
+                                          gs_unit, geometry_pipeline, clip)) {
+        return;
+    }
+#endif
 #endif
 
     for (u32 index = 0; index < pipeline.num_vertices; ++index) {

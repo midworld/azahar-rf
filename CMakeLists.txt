@@ -151,6 +151,7 @@ CMAKE_DEPENDENT_OPTION(ENABLE_FFMPEG "Enable features which require FFmpeg to fu
 CMAKE_DEPENDENT_OPTION(ENABLE_SOFTWARE_RENDERER "Enables the software renderer" ON "NOT ANDROID" OFF)
 CMAKE_DEPENDENT_OPTION(ENABLE_OPENGL "Enables the OpenGL renderer" ${DEFAULT_ENABLE_OPENGL} "NOT APPLE" OFF)
 # NetBSD doesn't support Vulkan yet, remove this check when it does.
+option(ENABLE_PARALLEL_GS "Parallelize eligible fixed geometry batches on ARM64" OFF)
 option(ENABLE_VK_SCENE_TRIAL "Test clipped GS triangles and Vulkan scene scheduling on Linux ARM64 Qt" OFF)
 option(ENABLE_VK_DISTANCE_CULL "Experimentally skip zero-distance-attenuated lights in Vulkan" OFF)
 CMAKE_DEPENDENT_OPTION(ENABLE_VULKAN "Enables the Vulkan renderer" ON "NOT (BSD MATCHES \"NetBSD\")" OFF)
@@ -662,11 +663,16 @@ if (USE_SYSTEM_FAAD)
     pkg_check_modules(libfaad_PKGCONFIG IMPORTED_TARGET faad2 REQUIRED)
 endif()
 
-# The trial changes shared PICA and renderer headers. Keep all consumers consistent.
-if (ENABLE_VK_SCENE_TRIAL AND ENABLE_VULKAN AND "arm64" IN_LIST ARCHITECTURE
-    AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT AND NOT ANDROID AND NOT ENABLE_LIBRETRO)
-    add_compile_definitions(ENABLE_VK_SCENE_TRIAL)
-    set(BUILD_GS_CLIP ON)
+# The clipper changes shared PICA headers. All consumers must use the same layout.
+if (ENABLE_VULKAN AND NOT ENABLE_LIBRETRO AND "arm64" IN_LIST ARCHITECTURE)
+    if (ENABLE_VK_SCENE_TRIAL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT)
+        add_compile_definitions(ENABLE_VK_SCENE_TRIAL)
+        set(BUILD_GS_CLIP ON)
+    endif()
+    if (ENABLE_PARALLEL_GS AND (ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT)))
+        set(BUILD_PARALLEL_GS ON)
+        set(BUILD_GS_CLIP ON)
+    endif()
 endif()
 
 add_subdirectory(src)

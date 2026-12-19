@@ -333,3 +333,8 @@ if (ENABLE_VULKAN AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_QT AND NOT E
         message(STATUS "wayland-client 1.20 unavailable, Qt Wayland direct presentation disabled")
     endif()
 endif()
+
+if (BUILD_PARALLEL_GS)
+    target_sources(video_core PRIVATE pica/parallel_geometry.cpp pica/parallel_geometry.h)
+    target_compile_definitions(video_core PRIVATE ENABLE_PARALLEL_GS)
+endif()

@@ -36,6 +36,9 @@
 #include "video_core/gpu.h"
 #include "video_core/gpu_debugger.h"
 #include "video_core/gpu_impl.h"
+#if defined(ENABLE_PARALLEL_GS) && defined(__ANDROID__)
+#include "video_core/pica/parallel_geometry.h"
+#endif
 #include "video_core/pica/pica_core.h"
 #include "video_core/pica/regs_lcd.h"
 #include "video_core/renderer_base.h"
@@ -475,6 +478,9 @@ void GPU::DecoderLoop() {
     Common::SetCurrentThreadName("GpuDecoder");
     Common::Checked::SetRole(Common::Checked::Role::Decoder);
     impl->decoder_id.store(std::this_thread::get_id());
+#if defined(ENABLE_PARALLEL_GS) && defined(__ANDROID__)
+    Pica::BindGeometryDecoder(impl->pica.gs_setup);
+#endif
     std::unique_lock lock{impl->decoder_mutex};
     while (true) {
         if (impl->queued.empty() && !impl->stop_decoder && !impl->early_completion) {

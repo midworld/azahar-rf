@@ -101,7 +101,7 @@ android {
                     "-DENABLE_OPENGL=OFF"
                 )
                 // Independent build switches. Always pass OFF when a previous opt-in is removed.
-                listOf("ENABLE_VK_DISTANCE_CULL").forEach { flag ->
+                listOf("ENABLE_VK_DISTANCE_CULL", "ENABLE_PARALLEL_GS").forEach { flag ->
                     val value = providers.gradleProperty(flag).getOrElse("OFF")
                     arguments("-D$flag=$value")
                 }

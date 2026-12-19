@@ -37,6 +37,10 @@ if (ENABLE_LINUX_NCE)
     set_source_files_properties(core/arm/nce.cpp PROPERTIES COMPILE_DEFINITIONS CITRA_LINUX_NCE=1)
 endif()
 
+if (BUILD_PARALLEL_GS)
+    target_sources(tests PRIVATE video_core/parallel_geometry.cpp)
+endif()
+
 create_target_directory_groups(tests)
 
 if (BSD STREQUAL "NetBSD")
