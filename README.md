@@ -1,6 +1,6 @@
 # Azahar RF
 
-**Azahar RF is an experimental fork of Azahar, the Nintendo 3DS emulator. It targets Adreno GPUs only.**
+**Azahar RF is an experimental fork of Azahar, the Nintendo 3DS emulator. It targets Adreno GPUs only.** This fork aims to narrow the feature and performance gap between the Android and Linux versions of Azahar RF and deliver high performance on lower-end handhelds such as the Retroid Pocket Duo Lite.
 
 - **Adreno only:** it is made for Android devices with a Qualcomm Adreno GPU. Other GPUs are neither supported nor tested.
 - **Experimental:** expect bugs, and things that change from one build to the next.
@@ -10,7 +10,7 @@ Builds are on the [Releases](https://github.com/rfandango/azahar-rf/releases) pa
 
 ## Built-in Mods
 
-Available per game from the **Mods** screen (long-press a game in the library).
+Mods are available per game. On Android, long-press a game in the library. On Linux, open the game's properties in Qt and select the **Mods** tab.
 
 | Game | Mods | Regions |
 | --- | --- | --- |
