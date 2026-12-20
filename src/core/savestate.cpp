@@ -7,6 +7,7 @@
 #include <limits>
 #include <sstream>
 #include <string_view>
+#include <vector>
 #include <cryptopp/hex.h>
 #include <fmt/ranges.h>
 #include "common/archives.h"
@@ -192,12 +193,18 @@ void System::SaveState(u32 slot) const {
     const bool use_atomic_tmp = FileUtil::CanAtomicRename();
     const std::string write_path = use_atomic_tmp ? (path + ".azahar_tmp") : path;
 
-    FileUtil::IOFile file(write_path, "wb");
-    if (!file.IsOpen()) {
-        throw std::runtime_error("Could not open file " + write_path);
-    }
+    FileUtil::IOFile file;
+    const auto open_output = [&](const CSTHeader& header) {
+        file = FileUtil::IOFile(write_path, "wb");
+        if (!file.IsOpen()) {
+            throw std::runtime_error("Could not open file " + write_path);
+        }
+        if (file.WriteBytes(&header, sizeof(header)) != sizeof(header)) {
+            throw std::runtime_error("Could not write to file " + path);
+        }
+    };
 
-    // Serialize and compress straight to the file: the full uncompressed state is never held in
+    // Serialize and compress in chunks: the full uncompressed state is never held in
     // memory. Holding it (plus the compressed copy) spiked transient memory use by several
     // hundred MB per save, enough for low-memory killers to take the app down on devices with
     // little RAM. The load path already streams the same way.
@@ -223,12 +230,19 @@ void System::SaveState(u32 slot) const {
         std::memcpy(header.build_version.data(), build_version.c_str(),
                     std::min(build_version.length(), sizeof(header.build_version) - 1));
 
-        if (file.WriteBytes(&header, sizeof(header)) != sizeof(header)) {
-            throw std::runtime_error("Could not write to file " + path);
+        // Opening a document provider slot for writing truncates the previous save. Without
+        // atomic rename, defer opening it until serialization and compression have succeeded.
+        std::vector<u8> pending;
+        if (use_atomic_tmp) {
+            open_output(header);
         }
 
         Common::Compression::ZstdOStreamBuf zstd_buf{
-            [&file](const u8* src, std::size_t len) -> std::size_t {
+            [&file, &pending, use_atomic_tmp](const u8* src, std::size_t len) -> std::size_t {
+                if (!use_atomic_tmp) {
+                    pending.insert(pending.end(), src, src + len);
+                    return len;
+                }
                 const std::size_t written = file.WriteBytes(src, len);
                 if (!file.IsGood()) {
                     return std::numeric_limits<std::size_t>::max();
@@ -241,7 +255,16 @@ void System::SaveState(u32 slot) const {
         oarchive oa{sstream};
         oa&* this;
 
-        if (!zstd_buf.Complete() || !(file.IsGood() && file.Sync() && file.Close())) {
+        if (!zstd_buf.Complete()) {
+            throw std::runtime_error("Could not finish save state " + path);
+        }
+        if (!use_atomic_tmp) {
+            open_output(header);
+            if (file.WriteBytes(pending.data(), pending.size()) != pending.size()) {
+                throw std::runtime_error("Could not write to file " + path);
+            }
+        }
+        if (!(file.IsGood() && file.Sync() && file.Close())) {
             throw std::runtime_error("Could not write to file " + path);
         }
     } catch (...) {
