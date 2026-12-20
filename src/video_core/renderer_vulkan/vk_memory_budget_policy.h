@@ -48,9 +48,9 @@ public:
         /// Low-tier upload ring buffer. Larger texture replacements are uploaded in chunks.
         static constexpr u64 LOW_UPLOAD_BUFFER_BYTES = 64ull << 20;
 
-        // A readback or vertex batch may require a single contiguous mapping. Keep the
-        // original capacities on every tier, including expanded strips and D24S8 transfers.
+        /// Keep the original readback capacity for contiguous D24S8 transfers on every tier.
         static constexpr u64 STANDARD_DOWNLOAD_BUFFER_BYTES = 16ull << 20;
+        /// Keep the original vertex stream size so expanded strips fit a contiguous mapping.
         static constexpr u64 STANDARD_STREAM_BUFFER_BYTES = 64ull << 20;
 
         /// Standard-tier uniform stream buffer (unchanged).
