@@ -23,6 +23,7 @@
 #include "video_core/renderer_vulkan/vk_depth_first_policy.h"
 #include "video_core/renderer_vulkan/vk_in_place_policy.h"
 #include "video_core/renderer_vulkan/vk_memory_budget_policy.h"
+#include "video_core/renderer_vulkan/vk_upload_chunks.h"
 #include "video_core/renderer_vulkan/vk_render_pass_policy.h"
 #include "video_core/renderer_vulkan/vk_stand_in_config.h"
 #include "video_core/renderer_vulkan/vk_turnip_output.h"
@@ -1479,6 +1480,41 @@ TEST_CASE("Turnip output composes panel and landscape transforms", "[turnip_outp
             }
         }
     }
+}
+
+TEST_CASE("Texture uploads cover every block once within the staging limit", "[video_core]") {
+    const auto check = [](u32 width, u32 height, u32 block, u32 bytes, u64 limit,
+                          u32 expected_copies) {
+        const u64 columns = (width + block - 1) / block;
+        const u64 size = columns * ((height + block - 1) / block) * bytes;
+        u64 next = 0;
+        u32 copies = 0;
+        const auto verify = [&](const Vulkan::UploadChunk& chunk) {
+            CHECK(chunk.offset == next);
+            CHECK(chunk.bytes <= limit);
+            CHECK(chunk.x % block == 0);
+            CHECK(chunk.y % block == 0);
+            CHECK(chunk.x + chunk.width <= width);
+            CHECK(chunk.y + chunk.height <= height);
+            CHECK((chunk.width % block == 0 || chunk.x + chunk.width == width));
+            CHECK((chunk.height % block == 0 || chunk.y + chunk.height == height));
+            CHECK((chunk.y / block * columns + chunk.x / block) * bytes == next);
+            CHECK(chunk.bytes == ((chunk.width + block - 1) / block) *
+                                     ((chunk.height + block - 1) / block) * bytes);
+            next += chunk.bytes;
+            ++copies;
+        };
+        REQUIRE(Vulkan::ForEachUploadChunk(width, height, block, block, bytes, size, limit, verify));
+        CHECK(next == size);
+        CHECK(copies == expected_copies);
+    };
+    check(4096, 4096, 1, 4, 64ull << 20, 1);
+    check(8192, 4096, 1, 4, 64ull << 20, 2);
+    check(19, 11, 4, 16, 160, 2); // BC7, partial last row
+    check(19, 13, 6, 16, 48, 6);  // ASTC, even a row does not fit
+    const auto reject = [](const Vulkan::UploadChunk&) { FAIL("unexpected partial upload"); };
+    CHECK_FALSE(Vulkan::ForEachUploadChunk(19, 13, 6, 6, 16, 191, 48, reject));
+    CHECK_FALSE(Vulkan::ForEachUploadChunk(19, 13, 6, 6, 16, 192, 15, reject));
 }
 
 TEST_CASE("VulkanMemoryBudgetPolicy tiers and zero impact on >=8 GiB devices", "[video_core]") {

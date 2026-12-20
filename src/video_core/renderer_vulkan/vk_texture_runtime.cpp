@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/vk_render_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_texture_runtime.h"
+#include "video_core/renderer_vulkan/vk_upload_chunks.h"
 
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan_format_traits.hpp>
@@ -2296,10 +2297,10 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
     const u32 width = material->width;
     const u32 height = material->height;
     const auto color = material->textures[0];
-    const Common::Rectangle rect{0U, height, width, 0U};
+    const auto block = vk::blockExtent(traits.native);
+    auto& staging = runtime.upload_buffer;
 
-    const auto upload = [&](Type type, VideoCore::CustomTexture* texture) {
-        const u32 custom_size = static_cast<u32>(texture->data.size());
+    const auto upload = [&](Type type, const VideoCore::CustomTexture* texture) {
         const RecordParams params = {
             .aspect = vk::ImageAspectFlagBits::eColor,
             .pipeline_flags = PipelineStageFlags(),
@@ -2307,56 +2308,63 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
             .src_image = Image(type),
         };
 
-        const auto [data, offset, invalidate] = runtime.upload_buffer.Map(custom_size, 0);
-        std::memcpy(data, texture->data.data(), custom_size);
-        runtime.upload_buffer.Commit(custom_size);
+        const auto record = [&](const UploadChunk& chunk) {
+            const auto [data, offset, invalidate] = staging.Map(chunk.bytes, 16);
+            std::memcpy(data, texture->data.data() + chunk.offset, chunk.bytes);
+            staging.Commit(chunk.bytes);
 
-        scheduler.Record([buffer = runtime.upload_buffer.Handle(), level, params, rect,
-                          offset = offset](vk::CommandBuffer cmdbuf) {
             const vk::BufferImageCopy buffer_image_copy = {
                 .bufferOffset = offset,
                 .bufferRowLength = 0,
-                .bufferImageHeight = rect.GetHeight(),
+                .bufferImageHeight = 0,
                 .imageSubresource{
                     .aspectMask = params.aspect,
                     .mipLevel = level,
                     .baseArrayLayer = 0,
                     .layerCount = 1,
                 },
-                .imageOffset = {static_cast<s32>(rect.left), static_cast<s32>(rect.bottom), 0},
-                .imageExtent = {rect.GetWidth(), rect.GetHeight(), 1},
+                .imageOffset = {static_cast<s32>(chunk.x), static_cast<s32>(chunk.y), 0},
+                .imageExtent = {chunk.width, chunk.height, 1},
             };
 
-            const vk::ImageMemoryBarrier read_barrier = {
-                .srcAccessMask = params.src_access,
-                .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
-                .oldLayout = vk::ImageLayout::eGeneral,
-                .newLayout = vk::ImageLayout::eTransferDstOptimal,
-                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .image = params.src_image,
-                .subresourceRange = MakeSubresourceRange(params.aspect, level),
-            };
-            const vk::ImageMemoryBarrier write_barrier = {
-                .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
-                .dstAccessMask = params.src_access,
-                .oldLayout = vk::ImageLayout::eTransferDstOptimal,
-                .newLayout = vk::ImageLayout::eGeneral,
-                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .image = params.src_image,
-                .subresourceRange = MakeSubresourceRange(params.aspect, level),
-            };
+            // Record each copy before Map can wrap the ring and wait on its submission.
+            scheduler.Record([buffer = staging.Handle(), level, params,
+                              buffer_image_copy](vk::CommandBuffer cmdbuf) {
+                const vk::ImageMemoryBarrier read_barrier = {
+                    .srcAccessMask = params.src_access,
+                    .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+                    .oldLayout = vk::ImageLayout::eGeneral,
+                    .newLayout = vk::ImageLayout::eTransferDstOptimal,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image = params.src_image,
+                    .subresourceRange = MakeSubresourceRange(params.aspect, level),
+                };
+                const vk::ImageMemoryBarrier write_barrier = {
+                    .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                    .dstAccessMask = params.src_access,
+                    .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+                    .newLayout = vk::ImageLayout::eGeneral,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image = params.src_image,
+                    .subresourceRange = MakeSubresourceRange(params.aspect, level),
+                };
 
-            cmdbuf.pipelineBarrier(params.pipeline_flags, vk::PipelineStageFlagBits::eTransfer,
-                                   vk::DependencyFlagBits::eByRegion, {}, {}, read_barrier);
+                cmdbuf.pipelineBarrier(params.pipeline_flags, vk::PipelineStageFlagBits::eTransfer,
+                                       vk::DependencyFlagBits::eByRegion, {}, {}, read_barrier);
 
-            cmdbuf.copyBufferToImage(buffer, params.src_image, vk::ImageLayout::eTransferDstOptimal,
-                                     buffer_image_copy);
+                cmdbuf.copyBufferToImage(buffer, params.src_image, vk::ImageLayout::eTransferDstOptimal,
+                                         buffer_image_copy);
 
-            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, params.pipeline_flags,
-                                   vk::DependencyFlagBits::eByRegion, {}, {}, write_barrier);
-        });
+                cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, params.pipeline_flags,
+                                       vk::DependencyFlagBits::eByRegion, {}, {}, write_barrier);
+            });
+        };
+        if (!ForEachUploadChunk(width, height, block[0], block[1], vk::blockSize(traits.native),
+                                texture->data.size(), staging.Size(), record)) {
+            LOG_ERROR(Render_Vulkan, "Invalid custom texture upload for {}x{}", width, height);
+        }
     };
 
     upload(Type::Base, color);
