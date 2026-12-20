@@ -205,6 +205,7 @@ void System::SaveState(u32 slot) const {
         CSTHeader header{};
         header.filetype = header_magic_bytes;
         header.program_id = title_id;
+        header.RecordRefresh();
         std::string rev_bytes;
         CryptoPP::StringSource ss(Common::g_scm_rev, true,
                                   new CryptoPP::HexDecoder(new CryptoPP::StringSink(rev_bytes)));
