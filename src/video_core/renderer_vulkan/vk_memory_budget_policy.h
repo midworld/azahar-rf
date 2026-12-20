@@ -45,21 +45,13 @@ public:
         static constexpr u64 STANDARD_UPLOAD_BUFFER_BYTES = 512ull << 20;
         /// Mid-tier upload ring buffer (saves 384 MiB; still holds 32x max native 4 MiB textures).
         static constexpr u64 MID_UPLOAD_BUFFER_BYTES = 128ull << 20;
-        /// Low-tier upload ring buffer (saves 448 MiB; still holds a full 4096x4096 RGBA8 texture
-        /// so runtime custom-texture toggles cannot exceed StreamBuffer::Map capacity).
+        /// Low-tier upload ring buffer. Larger texture replacements are uploaded in chunks.
         static constexpr u64 LOW_UPLOAD_BUFFER_BYTES = 64ull << 20;
 
-        /// Standard-tier texture readback download ring buffer (unchanged).
+        // A readback or vertex batch may require a single contiguous mapping. Keep the
+        // original capacities on every tier, including expanded strips and D24S8 transfers.
         static constexpr u64 STANDARD_DOWNLOAD_BUFFER_BYTES = 16ull << 20;
-        /// Low-tier download ring buffer (holds 2x full 1024x1024 RGBA8 readbacks).
-        static constexpr u64 LOW_DOWNLOAD_BUFFER_BYTES = 8ull << 20;
-
-        /// Standard-tier vertex+index stream buffer (unchanged).
         static constexpr u64 STANDARD_STREAM_BUFFER_BYTES = 64ull << 20;
-        /// Mid-tier vertex+index stream buffer (saves 32 MiB; ~60-300 frames of 3DS geometry).
-        static constexpr u64 MID_STREAM_BUFFER_BYTES = 32ull << 20;
-        /// Low-tier vertex+index stream buffer (saves 48 MiB; ~30-160 frames of 3DS geometry).
-        static constexpr u64 LOW_STREAM_BUFFER_BYTES = 16ull << 20;
 
         /// Standard-tier uniform stream buffer (unchanged).
         static constexpr u64 STANDARD_UNIFORM_BUFFER_BYTES = 8ull << 20;
@@ -109,8 +101,6 @@ public:
             return Decision{
                 .tier = Tier::Low,
                 .upload_buffer_bytes = Thresholds::LOW_UPLOAD_BUFFER_BYTES,
-                .download_buffer_bytes = Thresholds::LOW_DOWNLOAD_BUFFER_BYTES,
-                .stream_buffer_bytes = Thresholds::LOW_STREAM_BUFFER_BYTES,
                 .uniform_buffer_bytes = Thresholds::LOW_UNIFORM_BUFFER_BYTES,
                 .image_memory_block_bytes = Thresholds::LOW_IMAGE_MEMORY_BLOCK_BYTES,
                 .vma_preferred_large_heap_block_bytes = Thresholds::LOW_VMA_BLOCK_BYTES,
@@ -119,8 +109,6 @@ public:
         return Decision{
             .tier = Tier::Mid,
             .upload_buffer_bytes = Thresholds::MID_UPLOAD_BUFFER_BYTES,
-            .download_buffer_bytes = Thresholds::STANDARD_DOWNLOAD_BUFFER_BYTES,
-            .stream_buffer_bytes = Thresholds::MID_STREAM_BUFFER_BYTES,
             .uniform_buffer_bytes = Thresholds::STANDARD_UNIFORM_BUFFER_BYTES,
             .image_memory_block_bytes = Thresholds::MID_IMAGE_MEMORY_BLOCK_BYTES,
             .vma_preferred_large_heap_block_bytes = Thresholds::MID_VMA_BLOCK_BYTES,
