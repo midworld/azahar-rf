@@ -436,9 +436,13 @@ TEST_CASE("DirectRomFSReader retries incomplete pages without joining across a g
 }
 
 TEST_CASE("DirectRomFSReader CacheReady accuracy and concurrent thread-safety", "[common]") {
-    const auto dir = std::filesystem::temp_directory_path() / "azahar_test_romfs_reader";
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("azahar_test_romfs_reader_" + std::to_string(std::random_device{}()));
+    REQUIRE(std::filesystem::create_directory(dir));
+    SCOPE_EXIT({
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    });
     const std::string path = (dir / "romfs.bin").string();
 
     // 320 KiB + 137 bytes (non-page-aligned tail, larger than the 256 KiB cache)
@@ -506,8 +510,6 @@ TEST_CASE("DirectRomFSReader CacheReady accuracy and concurrent thread-safety", 
         t.join();
     }
     REQUIRE(mismatches.load() == 0);
-
-    std::filesystem::remove_all(dir);
 }
 
 #if defined(__APPLE__)

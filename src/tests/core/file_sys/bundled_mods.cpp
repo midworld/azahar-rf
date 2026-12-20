@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -50,10 +51,10 @@ struct TempModsDir {
     std::string saved_fps_mod;
 
     explicit TempModsDir(const char* tag)
-        : root(std::filesystem::temp_directory_path() / tag),
+        : root(std::filesystem::temp_directory_path() /
+               (std::string(tag) + "_" + std::to_string(std::random_device{}()))),
           saved_fps_mod(Settings::values.fps_mod.GetValue()) {
-        std::filesystem::remove_all(root);
-        std::filesystem::create_directories(root);
+        REQUIRE(std::filesystem::create_directory(root));
         SetRoot(root.string());
     }
 
