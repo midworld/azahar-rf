@@ -1276,6 +1276,7 @@ void System::Shutdown(bool is_deserializing) {
             std::scoped_lock lock{signal_mutex};
             if (current_signal == Signal::Save || current_signal == Signal::Load) {
                 current_signal = Signal::None;
+                has_pending_signal.store(false, std::memory_order_relaxed);
             }
         }
         save_state_request_status = SaveStateStatus::NONE;
