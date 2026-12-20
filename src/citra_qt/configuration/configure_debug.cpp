@@ -94,7 +94,6 @@ ConfigureDebug::ConfigureDebug(bool is_powered_on_, QWidget* parent)
     ui->toggle_pica_debugging->setEnabled(!is_powered_on);
     ui->toggle_dump_command_buffers->setEnabled(!is_powered_on);
     ui->toggle_game_card_read_timing->setEnabled(!is_powered_on);
-    ui->deterministic_async_operations->setEnabled(!is_powered_on);
     ui->enable_rpc_server->setEnabled(!is_powered_on);
     ui->toggle_unique_data_console_type->setEnabled(!is_powered_on);
 
@@ -222,7 +221,6 @@ void ConfigureDebug::SetupPerGameUI() {
     ui->toggle_cpu_jit->setVisible(false);
     ui->toggle_fastinterp->setVisible(false);
     ui->toggle_game_card_read_timing->setVisible(false);
-    ui->deterministic_async_operations->setVisible(false);
 }
 
 void ConfigureDebug::RetranslateUI() {
